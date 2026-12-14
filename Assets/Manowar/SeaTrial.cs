@@ -21,6 +21,10 @@ public sealed class SeaTrial : MonoBehaviour
     Texture2D beam;
     Material sky,oldSky,timber;
     VolumeProfile profile;
+    [Range(0,1)] public float foamAmount=.58f;
+    [Range(0,1)] public float mirrorStrength=.72f;
+    [Range(0,3)] public float lowSpeedAssist=1.6f;
+    [Range(0,1)] public float turnDrag=.18f;
     [Range(1,18)] public float maxKnots=11;
     public bool showInstruments=true;
     float course, speed, helm, turn, heel, travel, lookX, lookY;
@@ -274,15 +278,24 @@ public sealed class SeaTrial : MonoBehaviour
         helm=Mathf.MoveTowards(helm,rudder,dt*.83f);
         float angle=(rig.direction-course)*Mathf.Deg2Rad;
         float drive=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.72f,.62f,Mathf.Cos(angle)));
-        float desired=maxKnots*.514444f*Mathf.Clamp01(rig.wind*.77f)*drive*rig.sailArea;
-        speed=Mathf.MoveTowards(speed,desired,dt*(desired>speed ? .43f : .29f));
-        turn=Mathf.Lerp(turn,helm*5.8f*Mathf.Clamp01(speed/3),1-Mathf.Exp(-dt*.8f));
+        float gust=1+rig.gusts*Mathf.Sin(.85f*clock)*Mathf.Cos(.31f*clock);
+        float windPower=Mathf.Clamp01(rig.wind*gust*.77f)*rig.sailArea;
+        float desired=maxKnots*.514444f*windPower*drive*(1-turnDrag*helm*helm);
+        // Ease towards the equilibrium speed; coasting is slower than braking into wind.
+        float response=desired>speed ? .14f : .085f+.13f*(1-drive)*windPower;
+        speed=Mathf.Lerp(speed,desired,1-Mathf.Exp(-response*dt));
+        if(desired==0 && speed<.01f) speed=0;
+        float authority=Mathf.Clamp01(speed/3);
+        float rate=Mathf.Lerp(lowSpeedAssist*windPower,5.8f,authority);
+        turn=Mathf.Lerp(turn,helm*rate,1-Mathf.Exp(-dt*.8f));
         course=Mathf.Repeat(course+turn*dt,360);
         level=Quaternion.Euler(0,course,0);
         heel=Mathf.Clamp(-Mathf.Sin(angle)*rig.wind*rig.sailArea*4+turn*.5f,-10,10);
         travel+=speed*dt;
         origin+=level*Vector3.forward*(speed*dt);
         water.transform.position=new Vector3(origin.x,0,origin.z);
+        ocean.SetFloat("_FoamAmount",foamAmount);
+        ocean.SetFloat("_MirrorStrength",mirrorStrength);
         ocean.SetFloat("_Speed",speed);
         ocean.SetFloat("_Run",travel);
     }

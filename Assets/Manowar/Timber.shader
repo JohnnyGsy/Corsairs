@@ -26,6 +26,8 @@ Shader "Corsairs/Timber" {
     o.data=float2(h-o.world.y,ComputeFogFactor(o.pos.z));return o;
  }
  float4 Frag(V i):SV_Target{
+    // The sea reflection camera is below the mean water plane.
+    if (GetCameraPositionWS().y < 0.0) clip(i.world.y + .15);
     float3 wood=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,i.uv).rgb;
     float3 n=normalize(i.n), v=SafeNormalize(GetCameraPositionWS()-i.world);
     Light sun=GetMainLight(TransformWorldToShadowCoord(i.world));

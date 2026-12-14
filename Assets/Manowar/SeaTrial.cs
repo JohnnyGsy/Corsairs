@@ -92,6 +92,7 @@ public sealed class SeaTrial : MonoBehaviour
 #endif
 
     void Start(){
+        if(!GetComponent<DeckCrew>()) gameObject.AddComponent<DeckCrew>();
         outerFov=orbit.fieldOfView; outerNear=orbit.nearClipPlane;
         rig=GetComponent<ShipRig>();
         origin=transform.position;

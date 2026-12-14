@@ -45,3 +45,5 @@ crashlytics-build.properties
 # Local original game installation
 /OriginalGame/
 /SourceMaterials/
+/Assets/Manowar/Resources/LocalCrew.bytes*
+/GPK_Crew*.zip

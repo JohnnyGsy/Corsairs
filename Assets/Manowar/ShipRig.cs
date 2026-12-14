@@ -131,7 +131,7 @@ public class ShipRig : MonoBehaviour
             paints.Add(material);
             return material;
         }
-        var cloth=Cloth(new Color(.92f,.83f,.64f));
+        var cloth=Cloth(new Color(.88f,.86f,.79f));
         var banner=Cloth(new Color(.62f,.08f,.04f));
         var rope=Paint(new Color(.16f,.095f,.055f));
         var indices=new List<int>();
@@ -229,8 +229,8 @@ public class ShipRig : MonoBehaviour
                     float stretch=Mathf.Clamp01(breeze*1.3f);
                     float length=Vector3.Distance(p.a,p.b);
                     pos=Vector3.Lerp(p.a,p.d,u)+v*length*Vector3.Lerp(Vector3.down,flow,stretch)
-                        +Vector3.Cross(Vector3.up,flow)*(v*wave*breeze*.5f)
-                        +Vector3.up*(v*.28f*breeze*Mathf.Sin(time*3-v*5+i));
+                        +Vector3.Cross(Vector3.up,flow)*(v*(wave+.42f*Mathf.Sin(14*v-6*time+i))*breeze*.75f)
+                        +Vector3.up*(v*(.56f*breeze*Mathf.Sin(time*3-v*6+i)-.38f*v));
                 }else{
                     float h=v*area;
                     pos=Vector3.Lerp(Vector3.Lerp(p.a,p.b,u),Vector3.Lerp(p.d,p.c,u),h);
@@ -244,6 +244,10 @@ public class ShipRig : MonoBehaviour
                         float load=square?Mathf.Max(0,flow.z)*breeze:pressure;
                         pos+=(square?Vector3.forward:normal)*(belly*size*(load+.055f*wave*breeze));
                     }
+                }
+                if(!p.flag){
+                    float edge=Mathf.Sin(Mathf.PI*u)*Mathf.Sin(Mathf.PI*v);
+                    pos+=normal*(area*edge*(.11f*Mathf.Sin(42*u+2*v+wave*.3f)+.05f*Mathf.Sin(78*u-v)));
                 }
                 points[y*(N+1)+x]=pos;
             }

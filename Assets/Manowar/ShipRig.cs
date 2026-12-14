@@ -47,12 +47,12 @@ public class ShipRig : MonoBehaviour
                 string group=Label(p), id=Label(p+4);
                 var v=root.InverseTransformPoint(t.TransformPoint(new Vector3(F(p+60),F(p+64),F(p+68))));
                 if(id.StartsWith("rope") || id.StartsWith("fal")) ends.Add(id,v);
-                if(!group.StartsWith("sail") && group!="flag") continue;
+                if(!group.StartsWith("sail") && !group.StartsWith("flag")) continue;
                 if(!groups.ContainsKey(group)) groups[group]=new();
                 groups[group][id]=v;
             }
             foreach(var pair in groups){
-                bool flag=pair.Key=="flag";
+                bool flag=pair.Key.StartsWith("flag");
                 string prefix=flag?"f":"sail";
                 var q=pair.Value;
                 surfaces.Add(new Panel{a=q[prefix+"1"],b=q[prefix+"2"],c=q[prefix+"3"],
@@ -66,7 +66,7 @@ public class ShipRig : MonoBehaviour
             ropes.Add(pair.Value);
             ropes.Add(ends[pair.Key.Substring(0,k)+"e"+pair.Key.Substring(k+1)]);
         }
-        if(surfaces.Count!=16 || ropes.Count!=154) throw new InvalidDataException($"Found {surfaces.Count} panels and {ropes.Count/2} lines");
+        if(surfaces.Count!=19 || ropes.Count!=154) throw new InvalidDataException($"Found {surfaces.Count} panels and {ropes.Count/2} lines");
         var rig=root.GetComponent<ShipRig>() ?? Undo.AddComponent<ShipRig>(root.gameObject);
         Undo.RecordObject(rig,"Prepare ship rig");
         rig.panels=surfaces.ToArray();

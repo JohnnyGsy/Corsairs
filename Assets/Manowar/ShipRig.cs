@@ -15,18 +15,25 @@ public class ShipRig : MonoBehaviour
     [SerializeField] Panel[] panels;
     [SerializeField] Vector3[] lines;
     [SerializeField] Material source;
-    const int N=10;
+    const int N=16;
+    [Range(0,1)] public float sailArea=1;
+    [Range(0,.4f)] public float gusts=.16f;
+    [SerializeField] Vector3[] shrouds;
+    [SerializeField] Shader fabric;
+    float bearing, area, previousArea=-1;
+    Mesh cordage;
     readonly List<Mesh> meshes = new();
     readonly List<Material> paints = new();
     Vector3[] points = new Vector3[(N+1)*(N+1)];
 
 #if UNITY_EDITOR
     [MenuItem("Tools/Manowar/Prepare rig")]
-    static void Prepare()
+    public static void Prepare()
     {
         var root=Selection.activeTransform;
         if (!root || !root.Find("manowar1"))
             throw new InvalidOperationException("Select Manowar1 prefab root in Hierarchy.");
+        var anchors=new Dictionary<string,Vector3>();
         var ends=new Dictionary<string,Vector3>();
         var surfaces=new List<Panel>();
         foreach(var t in root.GetComponentsInChildren<Transform>(true))
@@ -46,6 +53,7 @@ public class ShipRig : MonoBehaviour
                 int p=start+j*108;
                 string group=Label(p), id=Label(p+4);
                 var v=root.InverseTransformPoint(t.TransformPoint(new Vector3(F(p+60),F(p+64),F(p+68))));
+                if(group.StartsWith("vants")) anchors[id]=v;
                 if(id.StartsWith("rope") || id.StartsWith("fal")) ends.Add(id,v);
                 if(!group.StartsWith("sail") && !group.StartsWith("flag")) continue;
                 if(!groups.ContainsKey(group)) groups[group]=new();
@@ -69,6 +77,9 @@ public class ShipRig : MonoBehaviour
         if(surfaces.Count!=19 || ropes.Count!=154) throw new InvalidDataException($"Found {surfaces.Count} panels and {ropes.Count/2} lines");
         var rig=root.GetComponent<ShipRig>() ?? Undo.AddComponent<ShipRig>(root.gameObject);
         Undo.RecordObject(rig,"Prepare ship rig");
+        rig.shrouds=new Vector3[18];
+        for(int j=0;j<18;j++) rig.shrouds[j]=anchors["vant"+(1+j/3)+"lru"[j%3]];
+        rig.fabric=Shader.Find("Corsairs/Sailcloth");
         rig.panels=surfaces.ToArray();
         rig.lines=ropes.ToArray();
         rig.source=root.GetComponentInChildren<MeshRenderer>().sharedMaterial;
@@ -94,7 +105,7 @@ public class ShipRig : MonoBehaviour
 
     void SetClew(ref Vector3 corner, Vector3 head){
         var old=corner;
-        corner.y=Mathf.Max(17f,corner.y);
+        corner.y=Mathf.Max(16.5f,corner.y);
         corner.z=head.z;
         for(int j=0;j<lines.Length;j++)
             if((lines[j]-old).sqrMagnitude<.0001f) lines[j]=corner;
@@ -111,8 +122,17 @@ public class ShipRig : MonoBehaviour
             SetClew(ref p.d,p.a);
             panels[i]=p;
         }
-        var cloth=Paint(new Color(.92f,.83f,.64f));
-        var banner=Paint(new Color(.62f,.08f,.04f));
+        area=sailArea;
+        bearing=direction;
+        Material Cloth(Color tint){
+            if(!fabric) return Paint(tint);
+            var material=new Material(fabric);
+            material.SetColor("_Tint",tint);
+            paints.Add(material);
+            return material;
+        }
+        var cloth=Cloth(new Color(.92f,.83f,.64f));
+        var banner=Cloth(new Color(.62f,.08f,.04f));
         var rope=Paint(new Color(.16f,.095f,.055f));
         var indices=new List<int>();
         for(int y=0;y<N;y++) for(int x=0;x<N;x++){
@@ -125,44 +145,106 @@ public class ShipRig : MonoBehaviour
             var mesh=new Mesh();
             mesh.MarkDynamic();
             mesh.vertices=points;
+            var uv=new Vector2[points.Length];
+            for(int k=0;k<uv.Length;k++) uv[k]=new Vector2(k%(N+1),k/(N+1))/N;
+            mesh.uv=uv;
             mesh.SetTriangles(indices,0);
             meshes.Add(mesh);
             go.AddComponent<MeshFilter>().sharedMesh=mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial=panel.flag?banner:cloth;
         }
-        for(int i=0;i<lines.Length;i+=2){
-            var go=new GameObject("Line");
-            go.transform.SetParent(transform,false);
-            var line=go.AddComponent<LineRenderer>();
-            line.sharedMaterial=rope;
-            line.useWorldSpace=false;
-            line.startWidth=line.endWidth=.085f;
-            line.positionCount=3;
-            line.SetPositions(new[]{lines[i],(lines[i]+lines[i+1])*.5f-Vector3.up*.14f,lines[i+1]});
+        var cables=new GameObject("Standing and running rigging");
+        cables.transform.SetParent(transform,false);
+        cordage=new Mesh {name="Cordage"};
+        cables.AddComponent<MeshFilter>().sharedMesh=cordage;
+        cables.AddComponent<MeshRenderer>().sharedMaterial=rope;
+    }
+
+    readonly List<Vector3> vertices=new();
+    readonly List<int> faces=new();
+    void Tube(Vector3 a,Vector3 b,float radius){
+        Vector3 axis=(b-a).normalized;
+        if(axis.sqrMagnitude<.5f) return;
+        var x=Vector3.Cross(axis,Mathf.Abs(axis.y)>.95f?Vector3.right:Vector3.up).normalized;
+        var y=Vector3.Cross(axis,x);
+        int first=vertices.Count;
+        for(int j=0;j<6;j++){
+            float angle=j*Mathf.PI/3;
+            var delta=radius*(x*Mathf.Cos(angle)+y*Mathf.Sin(angle));
+            vertices.Add(a+delta); vertices.Add(b+delta);
+            int k=first+2*j,l=first+2*((j+1)%6);
+            faces.Add(k);faces.Add(l);faces.Add(k+1);
+            faces.Add(l);faces.Add(l+1);faces.Add(k+1);
         }
+    }
+    Vector3 Sheet(Vector3 end){
+        foreach(var p in panels){
+            if(p.flag) continue;
+            if((p.d-end).sqrMagnitude<.0001f) return Vector3.Lerp(p.a,p.d,area);
+            if((p.c-end).sqrMagnitude<.0001f) return Vector3.Lerp(p.b,p.c,area);
+        }
+        return end;
+    }
+    void Cables(){
+        vertices.Clear(); faces.Clear();
+        for(int i=0;i<lines.Length;i+=2){
+            var a=Sheet(lines[i]); var b=Sheet(lines[i+1]);
+            var mid=(a+b)*.5f-Vector3.up*.14f;
+            float r=Vector3.Distance(a,b)>22?.067f:.045f;
+            Tube(a,mid,r); Tube(mid,b,r);
+        }
+        if(shrouds!=null) for(int i=0;i+2<shrouds.Length;i+=3){
+            var a=shrouds[i]; var b=shrouds[i+1]; var top=shrouds[i+2];
+            var spread=(b-a)*.09f;
+            for(int j=0;j<=7;j++)
+                Tube(Vector3.Lerp(a,b,j/7f),top+spread*(2*j/7f-1),.082f);
+            int steps=Mathf.CeilToInt((top.y-a.y)/.64f);
+            for(int j=1;j<steps;j++)
+                Tube(Vector3.Lerp(a,top-spread,j/(float)steps),Vector3.Lerp(b,top+spread,j/(float)steps),.036f);
+        }
+        cordage.Clear();
+        cordage.SetVertices(vertices);
+        cordage.SetTriangles(faces,0);
+        cordage.RecalculateNormals();
     }
 
     void Update(){
-        var flow=Quaternion.Euler(0,direction,0)*Vector3.forward;
+        float time=Time.time;
+        area=Mathf.MoveTowards(area,sailArea,Time.deltaTime*.6f);
+        if(previousArea!=area){ Cables(); previousArea=area; }
+        bearing=Mathf.MoveTowardsAngle(bearing,direction,Time.deltaTime*65);
+        var flow=Quaternion.Euler(0,bearing,0)*Vector3.forward;
+        float breeze=wind*(1+gusts*Mathf.Sin(.85f*time)*Mathf.Cos(.31f*time));
         for(int i=0;i<meshes.Count;i++){
             var p=panels[i];
             bool course=Course(p);
             var normal=Vector3.Cross(p.b-p.a,p.d-p.a).normalized;
-            float pressure=Vector3.Dot(normal,flow)*wind;
-            float size=Mathf.Min(3,(p.b-p.a).magnitude*.1f);
+            float pressure=Vector3.Dot(normal,flow)*breeze;
+            float size=Mathf.Min(3,(p.b-p.a).magnitude*.14f);
             for(int y=0;y<=N;y++) for(int x=0;x<=N;x++){
                 float u=x/(float)N,v=y/(float)N;
-                var pos=Vector3.Lerp(Vector3.Lerp(p.a,p.b,u),Vector3.Lerp(p.d,p.c,u),v);
-                float wave=Mathf.Sin(Time.time*4+u*9-v*3+i);
-                if(course){
+                float wave=Mathf.Sin(time*4-v*8+u*.8f+i);
+                Vector3 pos;
+                if(p.flag){
+                    float stretch=Mathf.Clamp01(breeze*1.3f);
+                    float length=Vector3.Distance(p.a,p.b);
+                    pos=Vector3.Lerp(p.a,p.d,u)+v*length*Vector3.Lerp(Vector3.down,flow,stretch)
+                        +Vector3.Cross(Vector3.up,flow)*(v*wave*breeze*.5f)
+                        +Vector3.up*(v*.28f*breeze*Mathf.Sin(time*3-v*5+i));
+                }else{
+                    float h=v*area;
+                    pos=Vector3.Lerp(Vector3.Lerp(p.a,p.b,u),Vector3.Lerp(p.d,p.c,u),h);
                     float arch=4*u*(1-u);
-                    pos.y+=2f*v*arch;
-                    // Maintain clearance even in a headwind. Leave both clews fixed.
-                    float fullness=Mathf.Max(0,flow.z+.05f*wave)*wind;
-                    pos.z+=arch*(.55f+1.6f*v+4*v*(1-v)*1.65f*fullness);
+                    float belly=arch*4*v*(1-v)*area;
+                    if(course){
+                        pos.y+=2.5f*h*arch;
+                        pos.z+=arch*(.55f+1.6f*h)+belly*1.65f*Mathf.Max(0,flow.z+.05f*wave)*breeze;
+                    }else{
+                        bool square=Mathf.Abs(p.b.x-p.a.x)>5;
+                        float load=square?Mathf.Max(0,flow.z)*breeze:pressure;
+                        pos+=(square?Vector3.forward:normal)*(belly*size*(load+.055f*wave*breeze));
+                    }
                 }
-                else pos+=p.flag ? Vector3.right*(v*wave*wind) :
-                    normal*(16*u*(1-u)*v*(1-v)*size*(pressure+.07f*wave*wind));
                 points[y*(N+1)+x]=pos;
             }
             meshes[i].vertices=points;
@@ -172,6 +254,7 @@ public class ShipRig : MonoBehaviour
     }
 
     void OnDestroy(){
+        if(cordage) Destroy(cordage);
         foreach(var m in meshes) Destroy(m);
         foreach(var m in paints) Destroy(m);
     }

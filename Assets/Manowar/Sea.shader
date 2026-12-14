@@ -16,6 +16,8 @@ Shader "Corsairs/OpenSea" {
  float4x4 _ShipLocal;
  float4x4 _MirrorVP;
  float _Reflect;
+ float _FoamAmount;
+ float _MirrorStrength;
  float _Speed;
  float _Run;
  float4 _Waves[12];
@@ -56,21 +58,25 @@ Shader "Corsairs/OpenSea" {
     float3 sky=lerp(float3(.57,.72,.81),float3(.12,.34,.61),saturate(r.y*1.6));
     float4 clipPos=mul(_MirrorVP,float4(i.world.x,0,i.world.z,1));
     float2 st=clipPos.xy/max(clipPos.w,.001)*.5+.5;
-    st+=n.xz*float2(.037,.055)*saturate(dist*.025);
+    st+=n.xz*float2(.021,.033)*saturate(dist*.025);
     float inside=saturate(20*min(min(st.x,st.y),min(1-st.x,1-st.y)))*_Reflect;
     float3 mirror=SAMPLE_TEXTURE2D(_Mirror,sampler_Mirror,st).rgb;
     float3 water=lerp(float3(.004,.038,.087),float3(.008,.235,.25),saturate(.28+i.world.y*.13+i.crest*.75));
-    float3 col=lerp(water*(.42+.57*saturate(dot(n,sun.direction))),lerp(sky,mirror,inside),fresnel);
+    // Retain water colour between glints and lift dark hull reflections.
+    float3 scatter=water*(.66+.48*saturate(dot(n,sun.direction)));
+    float3 reflected=lerp(sky,mirror+scatter*.35,inside*_MirrorStrength);
+    float3 col=lerp(scatter,reflected,fresnel*(.68+.32*fresnel));
     float shine=saturate(dot(r,sun.direction));
-    col+=sun.color*(.19*pow(shine,24)+1.55*pow(shine,180));
+    col+=sun.color*(.10*pow(shine,32)+.88*pow(shine,205));
     float3 hull=mul(_ShipLocal,float4(i.world,1)).xyz;
     float2 lut=(hull.zy+float2(36,10))/float2(90,20);
     float width=16*SAMPLE_TEXTURE2D_LOD(_Beam,sampler_Beam,lut,0).r;
     float gap=abs(hull.x)-width;
     float edge=step(.05,width)*(1-smoothstep(.05,1.5+1.7*a.y,abs(gap)));
     float noise=a.x*.42+b.y*.38+c.x*.2;
-    float foam=smoothstep(.33,.58,i.crest+.39*(noise-.46));
-    foam=max(foam,edge*smoothstep(.28,.68,noise+.17*edge+.17*i.crest));
+    float foam=_FoamAmount*smoothstep(.43,.72,i.crest+.34*(noise-.5))
+        *smoothstep(.26,.62,noise)*(1-smoothstep(95,380,dist));
+    foam=max(foam,edge*(.37+.46*saturate(_Speed/5))*smoothstep(.24,.72,noise+.09*edge+.14*i.crest));
     float aft=-hull.z-31;
     float wakeBand=abs(abs(hull.x)-(4+max(0,aft)*.155));
     float wake=(1-smoothstep(.3,3.8+.052*max(0,aft),wakeBand))*smoothstep(-3,6,aft);

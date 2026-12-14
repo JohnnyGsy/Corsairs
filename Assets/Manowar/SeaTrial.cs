@@ -330,9 +330,15 @@ public sealed class SeaTrial : MonoBehaviour
     static void Stroke(Vector2 a,Vector2 b,float width,Color tint){
         var before=GUI.matrix;
         var d=b-a;
-        GUIUtility.RotateAroundPivot(Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg,a);
-        Fill(a.x,a.y-width*.5f,d.magnitude,width,tint);
-        GUI.matrix=before;
+        // Transform the local segment into HUD space before applying screen scale.
+        if(d.sqrMagnitude<.000001f) return;
+        var rotation=Quaternion.Euler(0,0,Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg);
+        GUI.matrix=before*Matrix4x4.TRS(new Vector3(a.x,a.y,0),rotation,Vector3.one);
+        try {
+            Fill(0,-width*.5f,d.magnitude,width,tint);
+        } finally {
+            GUI.matrix=before;
+        }
     }
     void Caption(float x,float y,float w,float h,string value,int size,Color color){
         lettering.fontSize=size;

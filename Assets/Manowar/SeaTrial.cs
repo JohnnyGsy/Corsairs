@@ -21,6 +21,12 @@ public sealed class SeaTrial : MonoBehaviour
     Texture2D beam;
     Material sky,oldSky,timber;
     VolumeProfile profile;
+    [Range(1,18)] public float maxKnots=11;
+    public bool showInstruments=true;
+    float course, speed, helm, turn, heel, travel, lookX, lookY;
+    bool deck;
+    Quaternion lean=Quaternion.identity;
+    Quaternion level=Quaternion.identity;
     float targetYaw=-62,targetPitch=12,targetRadius=122;
     ShipRig rig;
     Mesh surface;
@@ -236,7 +242,8 @@ public sealed class SeaTrial : MonoBehaviour
 
     // Invert horizontal Gerstner displacement before sampling elevation.
     float Height(float x,float z){
-        var target=new Vector2(origin.x+x,origin.z+z);
+        var samplePosition=origin+level*new Vector3(x,0,z);
+        var target=new Vector2(samplePosition.x,samplePosition.z);
         var q=target;
         float height=0;
         for(int pass=0;pass<5;pass++){
@@ -253,8 +260,47 @@ public sealed class SeaTrial : MonoBehaviour
         return height;
     }
 
+    // Direction measures the world bearing towards which the wind blows.
+    void Sail(float dt){
+        var keys=Keyboard.current;
+        float rudder=0;
+        if(keys!=null && Application.isFocused){
+            float sheet=(keys.wKey.isPressed?1:0)-(keys.sKey.isPressed?1:0);
+            rig.sailArea=Mathf.Clamp01(rig.sailArea+sheet*.35f*dt);
+            rudder=(keys.dKey.isPressed?1:0)-(keys.aKey.isPressed?1:0);
+            if(keys.tabKey.wasPressedThisFrame){ deck=!deck; lookX=lookY=0; }
+            if(keys.hKey.wasPressedThisFrame) showInstruments=!showInstruments;
+        }
+        helm=Mathf.MoveTowards(helm,rudder,dt*.83f);
+        float angle=(rig.direction-course)*Mathf.Deg2Rad;
+        float drive=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.72f,.62f,Mathf.Cos(angle)));
+        float desired=maxKnots*.514444f*Mathf.Clamp01(rig.wind*.77f)*drive*rig.sailArea;
+        speed=Mathf.MoveTowards(speed,desired,dt*(desired>speed ? .43f : .29f));
+        turn=Mathf.Lerp(turn,helm*5.8f*Mathf.Clamp01(speed/3),1-Mathf.Exp(-dt*.8f));
+        course=Mathf.Repeat(course+turn*dt,360);
+        level=Quaternion.Euler(0,course,0);
+        heel=Mathf.Clamp(-Mathf.Sin(angle)*rig.wind*rig.sailArea*4+turn*.5f,-10,10);
+        travel+=speed*dt;
+        origin+=level*Vector3.forward*(speed*dt);
+        water.transform.position=new Vector3(origin.x,0,origin.z);
+        ocean.SetFloat("_Speed",speed);
+        ocean.SetFloat("_Run",travel);
+    }
+
+    void OnGUI(){
+        if(!showInstruments || !rig) return;
+        const string rose="N NE E SE S SW W NW";
+        string compass=rose.Split(' ')[Mathf.RoundToInt(course/45)%8];
+        GUI.Box(new Rect(14,14,260,92),
+            $"HEADING   {Mathf.Repeat(Mathf.Round(course),360):000}°  {compass}     {speed/.514444f:F1} kn\n"+
+            $"WIND TO   {Mathf.Repeat(rig.direction,360):000}°    SAIL   {rig.sailArea:P0}\n"+
+            $"RUDDER   {helm*100:+0;-0;0}%     {(deck?"DECK":"ORBIT")}\n"+
+            "W/S sails    A/D helm    Tab view    H HUD");
+    }
+
     void Update(){
         clock=Time.time;
+        Sail(Time.deltaTime);
         heading=Mathf.MoveTowardsAngle(heading,rig.direction,Time.deltaTime*7);
         for(int j=0;j<waves.Length;j++){
             float a=(heading+offsets[j])*Mathf.Deg2Rad;
@@ -276,9 +322,10 @@ public sealed class SeaTrial : MonoBehaviour
         float blend=1-Mathf.Exp(-3*Time.deltaTime);
         float slope=(fore-aft)/48;
         float y=(port+starboard)/6-6*slope-waterline;
-        transform.position=Vector3.Lerp(transform.position,new Vector3(origin.x,y,origin.z),blend);
-        var tilt=Quaternion.Euler(-Mathf.Atan(slope)*Mathf.Rad2Deg,0,Mathf.Atan((starboard-port)/36)*Mathf.Rad2Deg);
-        transform.rotation=Quaternion.Slerp(transform.rotation,tilt,blend);
+        transform.position=new Vector3(origin.x,Mathf.Lerp(transform.position.y,y,blend),origin.z);
+        var tilt=Quaternion.Euler(-Mathf.Atan(slope)*Mathf.Rad2Deg,0,Mathf.Atan((starboard-port)/36)*Mathf.Rad2Deg+heel);
+        lean=Quaternion.Slerp(lean,tilt,blend);
+        transform.rotation=level*lean;
     }
 
     void LateUpdate(){
@@ -286,8 +333,11 @@ public sealed class SeaTrial : MonoBehaviour
         if(mouse!=null && Application.isFocused){
             if(mouse.rightButton.isPressed){
                 var d=mouse.delta.ReadValue();
+                if(deck){ lookX+=d.x*.18f; lookY=Mathf.Clamp(lookY-d.y*.18f,-80,80); }
+                else {
                 targetYaw+=d.x*.2f;
                 targetPitch=Mathf.Clamp(targetPitch-d.y*.2f,-5,78);
+                }
             }
             targetRadius=Mathf.Clamp(targetRadius-mouse.scroll.ReadValue().y*.055f,53,230);
         }
@@ -301,7 +351,12 @@ public sealed class SeaTrial : MonoBehaviour
     }
 
     void View(){
-        var pivot=transform.position+new Vector3(0,29,7);
+        if(deck){
+            orbit.transform.SetPositionAndRotation(transform.TransformPoint(new Vector3(2.8f,16.5f,-24)),
+                transform.rotation*Quaternion.Euler(lookY,lookX,0));
+            return;
+        }
+        var pivot=transform.position+level*new Vector3(0,29,7);
         var rotation=Quaternion.Euler(pitch,yaw,0);
         orbit.transform.SetPositionAndRotation(pivot-rotation*Vector3.forward*radius,rotation);
     }

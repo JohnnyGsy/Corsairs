@@ -272,11 +272,11 @@ public sealed class SeaTrial : MonoBehaviour
         var keys=Keyboard.current;
         float rudder=0;
         if(keys!=null && Application.isFocused){
-            float sheet=(keys.wKey.isPressed?1:0)-(keys.sKey.isPressed?1:0);
+            float sheet=(keys[Controls[1]].isPressed?1:0)-(keys[Controls[2]].isPressed?1:0);
             rig.sailArea=Mathf.Clamp01(rig.sailArea+sheet*.35f*dt);
-            rudder=(keys.dKey.isPressed?1:0)-(keys.aKey.isPressed?1:0);
-            if(keys.tabKey.wasPressedThisFrame){ deck=!deck; lookX=lookY=0; }
-            if(keys.f2Key.wasPressedThisFrame){
+            rudder=(keys[Controls[3]].isPressed?1:0)-(keys[Controls[0]].isPressed?1:0);
+            if(keys[Controls[4]].wasPressedThisFrame){ deck=!deck; lookX=lookY=0; }
+            if(keys[Controls[5]].wasPressedThisFrame){
                 options=!options;
                 if(!options) PlayerPrefs.Save();
             }
@@ -415,6 +415,52 @@ public sealed class SeaTrial : MonoBehaviour
         Caption(center.x-56,143,112,23,(english?"Wind ":"Ветер ")+Degrees(rig.direction).ToString("000")+"°",14,Ivory);
     }
 
+    // The same physical keys drive input and the labels below each icon.
+    static readonly Key[] Controls={Key.A,Key.W,Key.S,Key.D,Key.Tab,Key.F2};
+    static readonly string[] Caps={"A","W","S","D","Tab","F2"};
+    void Commands(float center,float bottom){
+        var keyboard=Keyboard.current;
+        float y=bottom-51;
+        Fill(center-149,y-18,298,63,Ink,15);
+        for(int i=0;i<Controls.Length;i++){
+            float x=center+(i-2.5f)*48;
+            bool down=keyboard!=null && keyboard[Controls[i]].isPressed;
+            Color gold=down?Color.white:Brass;
+            var p=new Vector2(x,y);
+            if(i==0 || i==3){
+                // Helm and turn pointer.
+                Fill(x-9,y-9,18,18,gold,9);
+                Fill(x-7,y-7,14,14,Ink,7);
+                for(int j=0;j<6;j++) Stroke(p,p+Bearing(60*j)*12,1.5f,gold);
+                float side=i==0?-1:1;
+                var tip=p+Vector2.right*side*20;
+                Stroke(tip,p+new Vector2(side*15,-5),2,gold);
+                Stroke(tip,p+new Vector2(side*15,5),2,gold);
+            }else if(i<3){
+                // Sail with a hoist or lower arrow.
+                Fill(x-6,y-11,2,22,gold);
+                for(int row=0;row<9;row++) Fill(x-4,y-9+2*row,2+row*1.35f,2,gold);
+                Fill(x-13,y+10,21,2,gold);
+                float side=i==1?-1:1;
+                Fill(x+13,y-8,2,16,gold);
+                var tip=p+new Vector2(14,side*9);
+                Stroke(tip,p+new Vector2(9,side*4),2,gold);
+                Stroke(tip,p+new Vector2(19,side*4),2,gold);
+            }else if(i==4){
+                Fill(x-14,y-8,28,16,gold,8);
+                Fill(x-6,y-6,12,12,Ink,6);
+                Fill(x-2,y-2,4,4,gold,2);
+            }else{
+                for(int row=-1;row<=1;row++){
+                    Fill(x-11,y+row*8,22,2,gold);
+                    Fill(x+(row==0?3:-8),y+row*8-2,6,6,gold,3);
+                }
+            }
+            Fill(x-17,y+17,34,23,down?Brass:new Color(.15f,.24f,.3f),5);
+            Caption(x-17,y+17,34,23,Caps[i],15,down?Ink:Ivory);
+        }
+    }
+
     void OnGUI(){
         if(!rig || (!showInstruments && !options)) return;
         var saved=GUI.matrix;
@@ -427,6 +473,7 @@ public sealed class SeaTrial : MonoBehaviour
             Gauge(42,english?"Sails":"Паруса",sailCondition,Mathf.RoundToInt(100*sailCondition)+"%",new Color(.31f,.72f,.96f));
             Gauge(69,english?"Crew":"Команда",crew/(float)Mathf.Max(1,crewCapacity),crew.ToString(),Brass);
             ShipBadge();
+            Commands(w*.5f,h);
             Compass(w*.5f,Mathf.Min(630,w-650));
             Chart(w);
             Fill(w-175,h-97,160,81,Ink,15);

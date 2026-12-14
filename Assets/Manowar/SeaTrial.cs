@@ -1,3 +1,5 @@
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine;
 using UnityEngine.InputSystem;
 #if UNITY_EDITOR
@@ -8,10 +10,18 @@ using UnityEditor.SceneManagement;
 [RequireComponent(typeof(ShipRig))]
 public sealed class SeaTrial : MonoBehaviour
 {
-    [Range(0,2)] public float seaState=1;
-    [Range(-3,4)] public float waterline=0;
+    [Range(0,2)] public float seaState=1.3f;
+    [Range(-3,4)] public float waterline=2;
     public Camera orbit;
     public Shader seaShader;
+    public bool reflections=true;
+    public Shader skyShader, timberShader;
+    Camera mirror;
+    RenderTexture image;
+    Texture2D beam;
+    Material sky,oldSky,timber;
+    VolumeProfile profile;
+    float targetYaw=-62,targetPitch=12,targetRadius=122;
     ShipRig rig;
     Mesh surface;
     Material ocean;
@@ -19,10 +29,10 @@ public sealed class SeaTrial : MonoBehaviour
     GameObject water;
     Vector3 origin;
     float yaw=-62, pitch=12, radius=122, heading, clock;
-    readonly Vector4[] waves=new Vector4[4];
-    readonly float[] lengths={83,42,21,10};
-    readonly float[] heights={1.04f,.55f,.32f,.16f};
-    readonly float[] offsets={0,34,-48,72};
+    readonly Vector4[] waves=new Vector4[12];
+    readonly float[] lengths={89,53,37,28,20,15,12,9,7.3f,6.2f,5.4f,4.6f};
+    readonly float[] heights={.86f,.49f,.33f,.23f,.17f,.12f,.088f,.065f,.046f,.034f,.025f,.018f};
+    readonly float[] offsets={0,24,-38,55,-16,8,-68,32,82,-42,19,-27};
 
 #if UNITY_EDITOR
     [MenuItem("Tools/Corsairs/Create Ocean Test")]
@@ -39,6 +49,10 @@ public sealed class SeaTrial : MonoBehaviour
         ShipRig.Prepare();
         var trial=root.AddComponent<SeaTrial>();
         trial.seaShader=shader;
+        trial.skyShader=Shader.Find("Corsairs/TradeSky");
+        trial.timberShader=Shader.Find("Corsairs/Timber");
+        root.GetComponent<ShipRig>().direction=35;
+        root.GetComponent<ShipRig>().wind=1.3f;
         trial.orbit=Camera.main;
         trial.orbit.farClipPlane=3500;
         trial.orbit.nearClipPlane=.3f;
@@ -50,7 +64,10 @@ public sealed class SeaTrial : MonoBehaviour
         if(sun){
             sun.transform.rotation=Quaternion.Euler(32,-38,0);
             sun.color=new Color(1,.925f,.8f);
-            sun.intensity=1.35f;
+            sun.intensity=1.55f;
+            sun.shadowBias=.045f;
+            sun.shadowNormalBias=.25f;
+            sun.shadowStrength=.84f;
             sun.shadows=LightShadows.Soft;
         }
         RenderSettings.fog=true;
@@ -70,6 +87,7 @@ public sealed class SeaTrial : MonoBehaviour
         heading=rig.direction;
         water=new GameObject("Ocean");
         water.transform.position=new Vector3(origin.x,0,origin.z);
+        water.layer=4;
         surface=Grid();
         water.AddComponent<MeshFilter>().sharedMesh=surface;
         ocean=new Material(seaShader);
@@ -77,7 +95,103 @@ public sealed class SeaTrial : MonoBehaviour
         ocean.SetTexture("_Ripple",ripple);
         var renderer=water.AddComponent<MeshRenderer>();
         renderer.sharedMaterial=ocean;
+        ConfigureGraphics();
         renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+    }
+
+    void ConfigureGraphics(){
+        oldSky=RenderSettings.skybox;
+        if(!skyShader) skyShader=Shader.Find("Corsairs/TradeSky");
+        if(!timberShader) timberShader=Shader.Find("Corsairs/Timber");
+        if(skyShader){
+            sky=new Material(skyShader);
+            RenderSettings.skybox=sky;
+        }
+        var data=orbit.GetUniversalAdditionalCameraData();
+        data.renderPostProcessing=true;
+        data.antialiasing=AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+        data.antialiasingQuality=AntialiasingQuality.High;
+        var volume=gameObject.AddComponent<Volume>();
+        volume.isGlobal=true;
+        volume.priority=10;
+        profile=ScriptableObject.CreateInstance<VolumeProfile>();
+        volume.sharedProfile=profile;
+        profile.Add<Tonemapping>().mode.Override(TonemappingMode.ACES);
+        var glow=profile.Add<Bloom>();
+        glow.threshold.Override(1.1f);
+        glow.intensity.Override(.16f);
+        profile.Add<ColorAdjustments>().postExposure.Override(.18f);
+        var hull=transform.Find("manowar1/manowar1_0");
+        if(!hull) throw new System.InvalidOperationException("Missing Manowar hull mesh");
+        var skin=hull.GetComponent<MeshRenderer>();
+        if(timberShader){
+            timber=new Material(timberShader);
+            timber.SetTexture("_BaseMap",skin.sharedMaterial.mainTexture);
+            skin.sharedMaterial=timber;
+        }
+        beam=HullProfile(hull.GetComponent<MeshFilter>().sharedMesh);
+        ocean.SetTexture("_Beam",beam);
+        mirror=new GameObject("Sea reflection").AddComponent<Camera>();
+        mirror.CopyFrom(orbit);
+        mirror.depth=orbit.depth-2;
+        mirror.cullingMask=orbit.cullingMask & ~(1<<water.layer);
+        mirror.useOcclusionCulling=false;
+        mirror.allowMSAA=false;
+        mirror.GetUniversalAdditionalCameraData().renderPostProcessing=false;
+        image=new RenderTexture(960,540,24,RenderTextureFormat.DefaultHDR);
+        image.wrapMode=TextureWrapMode.Clamp;
+        mirror.targetTexture=image;
+        ocean.SetTexture("_Mirror",image);
+    }
+
+    // Rasterise the outer half-beam at each height and longitudinal station.
+    static Texture2D HullProfile(Mesh hull){
+        const int W=360,H=80;
+        var pixels=new Color[W*H];
+        var mesh=hull.vertices;
+        var idx=hull.triangles;
+        for(int i=0;i<idx.Length;i+=3){
+            var a=mesh[idx[i]];var b=mesh[idx[i+1]];var c=mesh[idx[i+2]];
+            float lo=Mathf.Min(a.y,b.y,c.y),hi=Mathf.Max(a.y,b.y,c.y);
+            for(int row=Mathf.Max(0,Mathf.CeilToInt((lo+10)*4-.5f));row<H && row+.5f<=(hi+10)*4;row++){
+                float y=(row+.5f)*.25f-10;
+                Vector3 left=default,right=default;
+                int hits=0;
+                void Cut(Vector3 p,Vector3 q){
+                    if((p.y>y)==(q.y>y)) return;
+                    var h=Vector3.Lerp(p,q,(y-p.y)/(q.y-p.y));
+                    if(hits++==0) left=h; else right=h;
+                }
+                Cut(a,b);Cut(b,c);Cut(c,a);
+                if(hits!=2) continue;
+                if(left.z>right.z) (left,right)=(right,left);
+                for(int col=Mathf.Max(0,Mathf.CeilToInt((left.z+36)*4-.5f));col<W && col+.5f<=(right.z+36)*4;col++){
+                    float t=Mathf.InverseLerp(left.z,right.z,(col+.5f)*.25f-36);
+                    int j=row*W+col;
+                    pixels[j].r=Mathf.Max(pixels[j].r,Mathf.Abs(Mathf.Lerp(left.x,right.x,t))/16);
+                }
+            }
+        }
+        var map=new Texture2D(W,H,TextureFormat.RGBA32,false,true);
+        map.wrapMode=TextureWrapMode.Clamp;
+        map.SetPixels(pixels);map.Apply(false,true);return map;
+    }
+
+    void Reflect(){
+        mirror.enabled=reflections;
+        ocean.SetFloat("_Reflect",reflections?1:0);
+        if(!reflections) return;
+        var cam=orbit.transform;
+        mirror.transform.SetPositionAndRotation(Vector3.Reflect(cam.position,Vector3.up),
+            Quaternion.LookRotation(Vector3.Reflect(cam.forward,Vector3.up),Vector3.Reflect(cam.up,Vector3.up)));
+        mirror.aspect=orbit.aspect;
+        mirror.fieldOfView=orbit.fieldOfView;
+        mirror.ResetProjectionMatrix();
+        var view=mirror.worldToCameraMatrix;
+        var normal=view.MultiplyVector(Vector3.up);
+        var point=view.MultiplyPoint(new Vector3(0,-.15f,0));
+        mirror.projectionMatrix=mirror.CalculateObliqueMatrix(new Vector4(normal.x,normal.y,normal.z,-Vector3.Dot(point,normal)));
+        ocean.SetMatrix("_MirrorVP",mirror.projectionMatrix*view);
     }
 
     // Dense around the hull, progressively coarser towards the horizon.
@@ -142,12 +256,16 @@ public sealed class SeaTrial : MonoBehaviour
     void Update(){
         clock=Time.time;
         heading=Mathf.MoveTowardsAngle(heading,rig.direction,Time.deltaTime*7);
-        for(int j=0;j<4;j++){
+        for(int j=0;j<waves.Length;j++){
             float a=(heading+offsets[j])*Mathf.Deg2Rad;
             waves[j]=new Vector4(Mathf.Sin(a),Mathf.Cos(a),2*Mathf.PI/lengths[j],heights[j]*seaState);
         }
         ocean.SetVectorArray("_Waves",waves);
         ocean.SetFloat("_Clock",clock);
+        if(timber){
+            timber.SetVectorArray("_Waves",waves);
+            timber.SetFloat("_Clock",clock);
+        }
         float port=0,starboard=0,fore=0,aft=0;
         for(int i=-1;i<=1;i++){
             float l=Height(-6,6+24*i), r=Height(6,6+24*i);
@@ -168,12 +286,18 @@ public sealed class SeaTrial : MonoBehaviour
         if(mouse!=null && Application.isFocused){
             if(mouse.rightButton.isPressed){
                 var d=mouse.delta.ReadValue();
-                yaw+=d.x*.2f;
-                pitch=Mathf.Clamp(pitch-d.y*.2f,-5,78);
+                targetYaw+=d.x*.2f;
+                targetPitch=Mathf.Clamp(targetPitch-d.y*.2f,-5,78);
             }
-            radius=Mathf.Clamp(radius-mouse.scroll.ReadValue().y*.055f,53,230);
+            targetRadius=Mathf.Clamp(targetRadius-mouse.scroll.ReadValue().y*.055f,53,230);
         }
+        float smooth=1-Mathf.Exp(-11*Time.deltaTime);
+        yaw=Mathf.LerpAngle(yaw,targetYaw,smooth);
+        pitch=Mathf.Lerp(pitch,targetPitch,smooth);
+        radius=Mathf.Lerp(radius,targetRadius,smooth);
         View();
+        ocean.SetMatrix("_ShipLocal",transform.worldToLocalMatrix);
+        Reflect();
     }
 
     void View(){
@@ -183,6 +307,12 @@ public sealed class SeaTrial : MonoBehaviour
     }
 
     void OnDestroy(){
+        if(mirror) Destroy(mirror.gameObject);
+        if(image) Destroy(image);
+        if(timber) Destroy(timber);
+        if(beam) Destroy(beam);
+        if(sky){ if(RenderSettings.skybox==sky) RenderSettings.skybox=oldSky; Destroy(sky); }
+        if(profile){ foreach(var component in profile.components) Destroy(component); Destroy(profile); }
         if(water) Destroy(water);
         if(surface) Destroy(surface);
         if(ocean) Destroy(ocean);

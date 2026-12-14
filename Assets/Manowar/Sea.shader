@@ -11,7 +11,12 @@ Shader "Corsairs/OpenSea" {
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
  TEXTURE2D(_Ripple); SAMPLER(sampler_Ripple);
- float4 _Waves[4];
+ TEXTURE2D(_Mirror); SAMPLER(sampler_Mirror);
+ TEXTURE2D(_Beam); SAMPLER(sampler_Beam);
+ float4x4 _ShipLocal;
+ float4x4 _MirrorVP;
+ float _Reflect;
+ float4 _Waves[12];
  float _Clock;
  struct V { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float3 n:TEXCOORD1; float crest:TEXCOORD2; };
  V Vert(float3 p:POSITION){
@@ -19,11 +24,12 @@ Shader "Corsairs/OpenSea" {
     float3 origin=TransformObjectToWorld(p);
     float3 q=origin, tx=float3(1,0,0), tz=float3(0,0,1);
     float crest=0;
-    for(int i=0;i<4;i++){
+    for(int i=0;i<12;i++){
         float4 w=_Waves[i];
         float k=w.z;
         float theta=k*dot(w.xy,origin.xz)-sqrt(9.81*k)*_Clock;
         float s=sin(theta), c=cos(theta);
+        w.w*=1-smoothstep(68,270,length(p.xz))*smoothstep(.19,.81,k);
         q+=w.w*float3(.58*w.x*c,s,.58*w.y*c);
         float3 delta=k*w.w*float3(-.58*w.x*s,c,-.58*w.y*s);
         tx+=delta*w.x; tz+=delta*w.y;
@@ -37,20 +43,35 @@ Shader "Corsairs/OpenSea" {
     float dist=length(eye);
     float3 v=normalize(eye);
     float2 uv=i.world.xz;
-    float2 a=SAMPLE_TEXTURE2D(_Ripple,sampler_Ripple,uv*.043+_Clock*float2(.012,-.038)).rg;
-    float2 b=SAMPLE_TEXTURE2D(_Ripple,sampler_Ripple,uv.yx*.118+_Clock*float2(-.025,.021)).gr;
-    float2 ripple=(a+b-1)*.22;
-    float3 n=normalize(i.n+float3(ripple.x,0,ripple.y));
+    float2 a=SAMPLE_TEXTURE2D(_Ripple,sampler_Ripple,uv*.031+_Clock*float2(.014,-.028)).rg;
+    float2 b=SAMPLE_TEXTURE2D(_Ripple,sampler_Ripple,uv.yx*.073+_Clock*float2(-.023,.018)).gr;
+    float2 c=SAMPLE_TEXTURE2D(_Ripple,sampler_Ripple,mul(float2x2(.17,.09,-.09,.17),uv)+_Clock*.035).rg;
+    float2 jitter=(a+b+c-1.5)*.32;
+    float3 n=normalize(i.n+float3(jitter.x,0,jitter.y));
     Light sun=GetMainLight();
     float3 r=reflect(-v,n);
     float fresnel=.035+.965*pow(1-saturate(dot(n,v)),5);
     float3 sky=lerp(float3(.57,.72,.81),float3(.12,.34,.61),saturate(r.y*1.6));
-    float3 water=lerp(float3(.006,.055,.1),float3(.012,.27,.29),saturate(.28+i.world.y*.29+n.z*.5));
-    float3 col=lerp(water*(.46+.63*saturate(dot(n,sun.direction))),sky,fresnel);
-    col+=sun.color*pow(saturate(dot(r,sun.direction)),280)*3;
-    float foam=smoothstep(.27,.46,i.crest+.23*(a.x-b.y));
-    col=lerp(col,float3(.8,.91,.91),foam);
-    return float4(lerp(col,float3(.58,.72,.8),smoothstep(300,1450,dist)),1);
+    float4 clipPos=mul(_MirrorVP,float4(i.world.x,0,i.world.z,1));
+    float2 st=clipPos.xy/max(clipPos.w,.001)*.5+.5;
+    st+=n.xz*float2(.037,.055)*saturate(dist*.025);
+    float inside=saturate(20*min(min(st.x,st.y),min(1-st.x,1-st.y)))*_Reflect;
+    float3 mirror=SAMPLE_TEXTURE2D(_Mirror,sampler_Mirror,st).rgb;
+    float3 water=lerp(float3(.004,.038,.087),float3(.008,.235,.25),saturate(.28+i.world.y*.13+i.crest*.75));
+    float3 col=lerp(water*(.42+.57*saturate(dot(n,sun.direction))),lerp(sky,mirror,inside),fresnel);
+    float shine=saturate(dot(r,sun.direction));
+    col+=sun.color*(.19*pow(shine,24)+1.55*pow(shine,180));
+    float3 hull=mul(_ShipLocal,float4(i.world,1)).xyz;
+    float2 lut=(hull.zy+float2(36,10))/float2(90,20);
+    float width=16*SAMPLE_TEXTURE2D_LOD(_Beam,sampler_Beam,lut,0).r;
+    float gap=abs(hull.x)-width;
+    float edge=step(.05,width)*(1-smoothstep(.05,1.5+1.7*a.y,abs(gap)));
+    float noise=a.x*.42+b.y*.38+c.x*.2;
+    float foam=smoothstep(.33,.58,i.crest+.39*(noise-.46));
+    foam=max(foam,edge*smoothstep(.28,.68,noise+.17*edge+.17*i.crest));
+    col*=1-.26*edge;
+    col=lerp(col,float3(.77,.91,.94),foam);
+    return float4(lerp(col,float3(.66,.79,.91),smoothstep(240,1250,dist)),1);
  }
  ENDHLSL
  }

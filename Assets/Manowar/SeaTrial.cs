@@ -94,6 +94,9 @@ public sealed class SeaTrial : MonoBehaviour
     void Start(){
         rig=GetComponent<ShipRig>();
         origin=transform.position;
+        lastMark=origin;
+        hudScale=Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey,hudScale),.6f,1.4f);
+        english=PlayerPrefs.GetInt(LangKey,english?1:0)!=0;
         heading=rig.direction;
         water=new GameObject("Ocean");
         water.transform.position=new Vector3(origin.x,0,origin.z);
@@ -273,6 +276,10 @@ public sealed class SeaTrial : MonoBehaviour
             rig.sailArea=Mathf.Clamp01(rig.sailArea+sheet*.35f*dt);
             rudder=(keys.dKey.isPressed?1:0)-(keys.aKey.isPressed?1:0);
             if(keys.tabKey.wasPressedThisFrame){ deck=!deck; lookX=lookY=0; }
+            if(keys.f2Key.wasPressedThisFrame){
+                options=!options;
+                if(!options) PlayerPrefs.Save();
+            }
             if(keys.hKey.wasPressedThisFrame) showInstruments=!showInstruments;
         }
         helm=Mathf.MoveTowards(helm,rudder,dt*.83f);
@@ -300,20 +307,156 @@ public sealed class SeaTrial : MonoBehaviour
         ocean.SetFloat("_Run",travel);
     }
 
+    [Header("Naval HUD")]
+    [Range(.6f,1.4f)] public float hudScale=.85f;
+    public bool english;
+    [Range(0,1)] public float hullCondition=1;
+    [Range(0,1)] public float sailCondition=1;
+    [Min(0)] public int crew=320;
+    [Min(1)] public int crewCapacity=320;
+    bool options;
+    const string ScaleKey="Corsairs.Hud.Scale", LangKey="Corsairs.Hud.English";
+    static readonly Color Brass=new Color(1,.77f,.39f);
+    static readonly Color Ink=new Color(.018f,.075f,.12f,.88f);
+    static readonly Color Ivory=new Color(1,.94f,.77f);
+    static readonly string[] Ru={"С","СВ","В","ЮВ","Ю","ЮЗ","З","СЗ"};
+    static readonly string[] En={"N","NE","E","SE","S","SW","W","NW"};
+    readonly System.Collections.Generic.Queue<Vector3> trail=new();
+    Vector3 lastMark;
+    GUIStyle lettering;
+    static void Fill(float x,float y,float w,float h,Color tint,float radius=0){
+        GUI.DrawTexture(new Rect(x,y,w,h),Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,tint,0,radius);
+    }
+    static void Stroke(Vector2 a,Vector2 b,float width,Color tint){
+        var before=GUI.matrix;
+        var d=b-a;
+        GUIUtility.RotateAroundPivot(Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg,a);
+        Fill(a.x,a.y-width*.5f,d.magnitude,width,tint);
+        GUI.matrix=before;
+    }
+    void Caption(float x,float y,float w,float h,string value,int size,Color color){
+        lettering.fontSize=size;
+        lettering.normal.textColor=color;
+        GUI.Label(new Rect(x,y,w,h),value,lettering);
+    }
+    static Vector2 Bearing(float degrees){
+        float a=degrees*Mathf.Deg2Rad;
+        return new Vector2(Mathf.Sin(a),-Mathf.Cos(a));
+    }
+    static int Degrees(float angle)=>Mathf.RoundToInt(Mathf.Repeat(angle,360))%360;
+
+    void Gauge(float y,string title,float amount,string number,Color tint){
+        Fill(65,y,245,24,Ink,10);
+        Caption(86,y,76,24,title,15,Ivory);
+        Fill(167,y+8,85,8,new Color(.04f,.18f,.23f),4);
+        Fill(167,y+8,85*Mathf.Clamp01(amount),8,tint,4);
+        Caption(252,y,55,24,number,14,Ivory);
+    }
+
+    void ShipBadge(){
+        Fill(12,12,84,84,Brass,42);
+        Fill(14,14,80,80,Ink,40);
+        for(int i=0;i<3;i++){
+            float x=36+17*i,top=i==1?26:34;
+            Fill(x,top,2,65-top,Brass);
+            for(int tier=0;tier<2;tier++){
+                float y=top+4+tier*12;
+                Fill(x-7,y,16,1.5f,Brass);
+                Fill(x-6,y+2,14,8,Ivory,2);
+            }
+        }
+        Stroke(new Vector2(29,62),new Vector2(79,62),3,Brass);
+        Stroke(new Vector2(32,64),new Vector2(75,64),4,Brass);
+        Fill(37,66,34,5,Brass,2);
+        Fill(32,75,44,1,Ivory);
+    }
+
+    void Compass(float mid,float width){
+        Fill(mid-width/2,12,width,47,Ink,13);
+        Fill(mid-width/2+12,42,width-24,1,Brass);
+        int span=width<380?30:60;
+        int start=Mathf.FloorToInt(course/5)*5;
+        for(int deg=start-span;deg<=start+span+5;deg+=5){
+            float offset=deg-course;
+            if(Mathf.Abs(offset)>span) continue;
+            float x=mid+offset*(width-54)/(2*span);
+            int mark=(deg+360)%360;
+            bool major=mark%15==0;
+            Fill(x,39,major?2:1,major?13:7,Brass);
+            if(major) Caption(x-21,14,42,23,mark%45==0?(english?En:Ru)[mark/45]:mark.ToString("000"),15,Ivory);
+        }
+        Fill(mid-1.5f,35,3,22,Color.white);
+        Fill(mid-32,53,64,25,Ink,10);
+        Caption(mid-32,52,64,25,Degrees(course).ToString("000")+"°",17,Brass);
+    }
+
+    void Chart(float right){
+        Vector2 center=new Vector2(right-77,77);
+        Fill(center.x-65,12,130,130,Brass,65);
+        Fill(center.x-63,14,126,126,new Color(.015f,.17f,.21f,.95f),63);
+        for(int j=0;j<4;j++){
+            Vector2 p=center+Bearing(j*90)*51;
+            Caption(p.x-10,p.y-10,20,20,(english?En:Ru)[j*2],14,Ivory);
+        }
+        foreach(var mark in trail){
+            Vector3 d=mark-transform.position;
+            Vector2 p=new Vector2(d.x,-d.z)*.32f;
+            if(p.sqrMagnitude<44*44) Fill(center.x+p.x,center.y+p.y,3,3,Ivory,1.5f);
+        }
+        var headingDir=Bearing(course);
+        for(int side=-1;side<=1;side+=2)
+            Stroke(center+headingDir*10,center+Bearing(course+side*145)*9,3,Ivory);
+        Vector2 windDir=Bearing(rig.direction);
+        Vector2 tip=center+windDir*41;
+        Stroke(center+windDir*18,tip,2,Brass);
+        for(int side=-1;side<=1;side+=2)
+            Stroke(tip,tip+Bearing(rig.direction+side*145)*8,2,Brass);
+        Fill(center.x-56,143,112,23,Ink,10);
+        Caption(center.x-56,143,112,23,(english?"Wind ":"Ветер ")+Degrees(rig.direction).ToString("000")+"°",14,Ivory);
+    }
+
     void OnGUI(){
-        if(!showInstruments || !rig) return;
-        const string rose="N NE E SE S SW W NW";
-        string compass=rose.Split(' ')[Mathf.RoundToInt(course/45)%8];
-        GUI.Box(new Rect(14,14,260,92),
-            $"HEADING   {Mathf.Repeat(Mathf.Round(course),360):000}°  {compass}     {speed/.514444f:F1} kn\n"+
-            $"WIND TO   {Mathf.Repeat(rig.direction,360):000}°    SAIL   {rig.sailArea:P0}\n"+
-            $"RUDDER   {helm*100:+0;-0;0}%     {(deck?"DECK":"ORBIT")}\n"+
-            "W/S sails    A/D helm    Tab view    H HUD");
+        if(!rig || (!showInstruments && !options)) return;
+        var saved=GUI.matrix;
+        float zoom=Mathf.Min(Screen.width/1500f,Screen.height/850f)*hudScale;
+        float w=Screen.width/zoom, h=Screen.height/zoom;
+        GUI.matrix=Matrix4x4.Scale(new Vector3(zoom,zoom,1));
+        if(showInstruments && Event.current.type==EventType.Repaint){
+            lettering??=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,wordWrap=false,padding=new RectOffset()};
+            Gauge(15,english?"Hull":"Корпус",hullCondition,Mathf.RoundToInt(100*hullCondition)+"%",new Color(.32f,.81f,.5f));
+            Gauge(42,english?"Sails":"Паруса",sailCondition,Mathf.RoundToInt(100*sailCondition)+"%",new Color(.31f,.72f,.96f));
+            Gauge(69,english?"Crew":"Команда",crew/(float)Mathf.Max(1,crewCapacity),crew.ToString(),Brass);
+            ShipBadge();
+            Compass(w*.5f,Mathf.Min(630,w-650));
+            Chart(w);
+            Fill(w-175,h-97,160,81,Ink,15);
+            string knots=(speed/.514444f).ToString("F1",System.Globalization.CultureInfo.InvariantCulture);
+            Caption(w-175,h-95,160,31,english?knots+" kn":knots.Replace('.',',')+" уз.",23,Ivory);
+            Caption(w-175,h-64,160,20,(english?"Rudder ":"Руль ")+helm.ToString("+0%;-0%;0%"),15,Brass);
+            Caption(w-175,h-43,160,20,(english?"Canvas ":"Раскрыто ")+Mathf.RoundToInt(100*rig.sailArea)+"%",14,Ivory);
+        }
+        GUI.matrix=saved;
+        if(!options) return;
+        float x=(Screen.width-314)*.5f,y=(Screen.height-158)*.5f;
+        Fill(x,y,314,158,Ink,12);
+        GUI.Label(new Rect(x+18,y+12,280,25),(english?"HUD scale  ":"Размер интерфейса  ")+Mathf.RoundToInt(100*hudScale)+"%");
+        float next=GUI.HorizontalSlider(new Rect(x+18,y+44,278,22),hudScale,.6f,1.4f);
+        if(next!=hudScale){hudScale=next; PlayerPrefs.SetFloat(ScaleKey,next);}
+        if(GUI.Button(new Rect(x+18,y+72,278,30),english?"Язык — Русский":"Language — English")){
+            english=!english;
+            PlayerPrefs.SetInt(LangKey,english?1:0);
+        }
+        if(GUI.Button(new Rect(x+18,y+112,278,30),english?"Close · F2":"Закрыть · F2")){ options=false; PlayerPrefs.Save(); }
     }
 
     void Update(){
         clock=Time.time;
         Sail(Time.deltaTime);
+        if((origin-lastMark).sqrMagnitude>=25){
+            trail.Enqueue(lastMark);
+            if(trail.Count>48) trail.Dequeue();
+            lastMark=origin;
+        }
         heading=Mathf.MoveTowardsAngle(heading,rig.direction,Time.deltaTime*7);
         for(int j=0;j<waves.Length;j++){
             float a=(heading+offsets[j])*Mathf.Deg2Rad;
@@ -343,7 +486,7 @@ public sealed class SeaTrial : MonoBehaviour
 
     void LateUpdate(){
         var mouse=Mouse.current;
-        if(mouse!=null && Application.isFocused){
+        if(!options && mouse!=null && Application.isFocused){
             if(mouse.rightButton.isPressed){
                 var d=mouse.delta.ReadValue();
                 if(deck){ lookX+=d.x*.18f; lookY=Mathf.Clamp(lookY-d.y*.18f,-80,80); }

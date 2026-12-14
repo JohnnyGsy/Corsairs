@@ -92,6 +92,7 @@ public sealed class SeaTrial : MonoBehaviour
 #endif
 
     void Start(){
+        outerFov=orbit.fieldOfView; outerNear=orbit.nearClipPlane;
         rig=GetComponent<ShipRig>();
         origin=transform.position;
         LoadHud();
@@ -269,17 +270,114 @@ public sealed class SeaTrial : MonoBehaviour
     }
 
     // Direction measures the world bearing towards which the wind blows.
+    [Header("Deck walking")]
+    [Range(55,100)] public float deckFov=78;
+    [Range(.02f,.5f)] public float deckSensitivity=.13f;
+    [Range(0,1)] public float horizonStability=.55f;
+    DeckSurface surfacePath;
+    Vector3 foot=new Vector3(3.55f,12.8f,-24.5f);
+    static readonly Vector3 Wheel=new Vector3(0,12.8f,-24.5f);
+    float jump, verticalSpeed, eye=1.73f, outerFov, outerNear;
+    bool steering, released, zooming;
+    bool NearWheel=>Vector3.Distance(foot,Wheel)<1.65f && jump<=0;
+
+    bool PrepareWalk(){
+        if(surfacePath!=null) return true;
+        var bytes=Resources.Load<TextAsset>("manowar1_path");
+        if(!bytes){ Debug.LogError("Missing manowar1_path.bytes in Resources"); return false; }
+        try {
+            var path=new DeckSurface(bytes.bytes);
+            if(!path.Floor(foot.x,foot.z,foot.y,out float y))
+                throw new System.IO.InvalidDataException("Invalid deck spawn");
+            foot.y=y;
+            surfacePath=path;
+            return true;
+        } catch(System.Exception error){ Debug.LogException(error,this); return false; }
+    }
+
+    void DeckCursor(bool capture){
+        Cursor.lockState=capture ? CursorLockMode.Locked : CursorLockMode.None;
+        Cursor.visible=!capture;
+    }
+
+    void OnDisable(){
+        if(deck){
+            DeckCursor(false);
+            if(orbit){orbit.fieldOfView=outerFov; orbit.nearClipPlane=outerNear;}
+            deck=false;
+        }
+    }
+
+    void OnApplicationFocus(bool focus){
+        if(!focus && deck){released=true; DeckCursor(false);}
+    }
+
+    void DeckInput(Keyboard keys,float dt){
+        if(!options && keys.tabKey.wasPressedThisFrame && (deck || PrepareWalk())){
+            deck=!deck;
+            if(!deck) DeckCursor(false);
+            released=steering=zooming=false;
+            lookX=lookY=jump=verticalSpeed=0;
+            eye=1.73f;
+            orbit.nearClipPlane=deck ? .055f : outerNear;
+            orbit.fieldOfView=deck ? deckFov : outerFov;
+        }
+        if(!deck) return;
+        if(keys.escapeKey.wasPressedThisFrame) released=true;
+        if(!options && Mouse.current!=null && Mouse.current.leftButton.wasPressedThisFrame) released=false;
+        DeckCursor(!options && !released);
+        bool active=!options && !released;
+        if(active && keys.eKey.wasPressedThisFrame && (steering || NearWheel)){
+            steering=!steering;
+            if(steering){foot=Wheel; lookX=lookY=0;}
+        }
+        bool crouch=active && !steering && (keys.leftCtrlKey.isPressed || keys.rightCtrlKey.isPressed);
+        eye=Mathf.MoveTowards(eye,crouch ? 1.06f : 1.73f,dt*4);
+        if(active && !steering){
+            float x=(keys.dKey.isPressed?1:0)-(keys.aKey.isPressed?1:0);
+            float z=(keys.wKey.isPressed?1:0)-(keys.sKey.isPressed?1:0);
+            float pace=crouch ? 1.45f : (keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed ? 5.4f : 2.8f);
+            var step=Quaternion.Euler(0,lookX,0)*Vector3.ClampMagnitude(new Vector3(x,0,z),1);
+            surfacePath.Move(ref foot,step*(pace*Mathf.Min(dt,.1f)));
+            if(keys.spaceKey.wasPressedThisFrame && !crouch && jump<=0) verticalSpeed=3.4f;
+        }
+        verticalSpeed-=9.81f*dt;
+        jump=Mathf.Max(0,jump+verticalSpeed*dt);
+        if(jump<=0) verticalSpeed=0;
+        if(foot.y<9 && foot.z>-.5f && foot.z<20) jump=Mathf.Min(jump,.34f);
+    }
+
+    void DeckPrompt(float w,float h){
+        string hint;
+        if(released) hint=english?"Click to resume":"ЛКМ — вернуться";
+        else if(steering) hint=english?"E · Leave helm":"E · Отойти от штурвала";
+        else if(NearWheel) hint=english?"E · Take helm":"E · Взять штурвал";
+        else hint=english?"WASD · Walk    RMB · Spyglass    Tab · Ship":"WASD · Ходьба    ПКМ · Труба    Tab · Корабль";
+        Rim(w/2-206,h-50,412,36,12);
+        Caption(w/2-206,h-50,412,36,hint,16,Ivory);
+        if(!steering && !NearWheel && !released){
+            var d=Wheel-foot;
+            float angle=Mathf.DeltaAngle(lookX,Mathf.Atan2(d.x,d.z)*Mathf.Rad2Deg);
+            string side=angle>20?">":angle< -20?"<":"^";
+            string label=(english?"Helm ":"Штурвал ")+Mathf.RoundToInt(d.magnitude)+(english?" m ":" м ")+side;
+            Rim(w/2-79,h-84,158,30,10);
+            Caption(w/2-79,h-84,158,30,label,16,Brass);
+        }
+    }
+
     void Sail(float dt){
         var keys=Keyboard.current;
         float rudder=0;
         if(keys!=null && Application.isFocused){
-            float sheet=(keys[Controls[1]].isPressed?1:0)-(keys[Controls[2]].isPressed?1:0);
-            rig.sailArea=Mathf.Clamp01(rig.sailArea+sheet*.35f*dt);
-            rudder=(keys[Controls[3]].isPressed?1:0)-(keys[Controls[0]].isPressed?1:0);
-            if(keys[Controls[4]].wasPressedThisFrame){ deck=!deck; lookX=lookY=0; }
             if(keys[Controls[5]].wasPressedThisFrame){
                 options=!options;
                 if(!options) PlayerPrefs.Save();
+            }
+            DeckInput(keys,dt);
+            if(!options && (!deck || (steering && !released))){
+                float sheet=(keys.wKey.isPressed?1:0)-(keys.sKey.isPressed?1:0);
+                rig.sailArea=Mathf.Clamp01(rig.sailArea+sheet*.35f*dt);
+                rudder=(keys.dKey.isPressed?1:0)-(keys.aKey.isPressed?1:0);
             }
             if(keys.hKey.wasPressedThisFrame) showInstruments=!showInstruments;
         }
@@ -525,6 +623,7 @@ public sealed class SeaTrial : MonoBehaviour
         }
         if(showInstruments && Event.current.type==EventType.Repaint){
             lettering??=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,wordWrap=false,padding=new RectOffset(),margin=new RectOffset()};
+            if(!deck || steering){
             Scale(0);
             Gauge(15,english?"Hull":"Корпус",hullCondition,Mathf.RoundToInt(100*hullCondition)+"%",new Color(.32f,.81f,.5f));
             Gauge(42,english?"Sails":"Паруса",sailCondition,Mathf.RoundToInt(100*sailCondition)+"%",new Color(.31f,.72f,.96f));
@@ -536,14 +635,20 @@ public sealed class SeaTrial : MonoBehaviour
             Scale(2);
             Chart(w/blocks[2]);
             Scale(3);
-            Commands(w*.5f/blocks[3],h/blocks[3],pointer/(zoom*blocks[3]));
+            if(!deck) Commands(w*.5f/blocks[3],h/blocks[3],pointer/(zoom*blocks[3]));
             Scale(4);
+
             w/=blocks[4]; h/=blocks[4];
             Rim(w-175,h-97,160,81,15);
             string knots=(speed/.514444f).ToString("F1",System.Globalization.CultureInfo.InvariantCulture);
             Caption(w-175,h-95,160,31,english?knots+" kn":knots.Replace('.',',')+" уз.",23,Ivory);
             Caption(w-175,h-64,160,20,(english?"Rudder ":"Руль ")+helm.ToString("+0%;-0%;0%"),15,Brass);
             Caption(w-175,h-43,160,20,(english?"Canvas ":"Раскрыто ")+Mathf.RoundToInt(100*rig.sailArea)+"%",15,Ivory);
+            }
+            if(deck && !options){
+                GUI.matrix=saved*Matrix4x4.Scale(new Vector3(zoom,zoom,1));
+                DeckPrompt(Screen.width/zoom,Screen.height/zoom);
+            }
         }
         GUI.matrix=saved;
         if(!options) return;
@@ -614,14 +719,19 @@ public sealed class SeaTrial : MonoBehaviour
 
     void LateUpdate(){
         var mouse=Mouse.current;
-        if(!options && mouse!=null && Application.isFocused){
+        zooming=deck && !released && !options && Application.isFocused && mouse!=null && mouse.rightButton.isPressed;
+        if(deck){
+            orbit.fieldOfView=Mathf.Lerp(orbit.fieldOfView,zooming?17f:deckFov,1-Mathf.Exp(-12*Time.deltaTime));
+            if(!released && !options && Application.isFocused && mouse!=null && Cursor.lockState==CursorLockMode.Locked){
+                var motion=mouse.delta.ReadValue()*deckSensitivity*(orbit.fieldOfView/deckFov);
+                lookX=Mathf.Repeat(lookX+motion.x,360);
+                lookY=Mathf.Clamp(lookY-motion.y,-82,82);
+            }
+        }else if(!options && mouse!=null && Application.isFocused){
             if(mouse.rightButton.isPressed){
                 var d=mouse.delta.ReadValue();
-                if(deck){ lookX+=d.x*.18f; lookY=Mathf.Clamp(lookY-d.y*.18f,-80,80); }
-                else {
                 targetYaw+=d.x*.2f;
                 targetPitch=Mathf.Clamp(targetPitch-d.y*.2f,-5,78);
-                }
             }
             targetRadius=Mathf.Clamp(targetRadius-mouse.scroll.ReadValue().y*.055f,53,230);
         }
@@ -636,8 +746,9 @@ public sealed class SeaTrial : MonoBehaviour
 
     void View(){
         if(deck){
-            orbit.transform.SetPositionAndRotation(transform.TransformPoint(new Vector3(2.8f,16.5f,-24)),
-                transform.rotation*Quaternion.Euler(lookY,lookX,0));
+            var frame=Quaternion.Slerp(transform.rotation,level,horizonStability);
+            orbit.transform.SetPositionAndRotation(transform.TransformPoint(foot+Vector3.up*(eye+jump)),
+                frame*Quaternion.Euler(lookY,lookX,0));
             return;
         }
         var pivot=transform.position+level*new Vector3(0,29,7);

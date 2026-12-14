@@ -213,7 +213,7 @@ public class ShipRig : MonoBehaviour
         area=Mathf.MoveTowards(area,sailArea,Time.deltaTime*.6f);
         if(previousArea!=area){ Cables(); previousArea=area; }
         bearing=Mathf.MoveTowardsAngle(bearing,direction,Time.deltaTime*65);
-        var flow=Quaternion.Euler(0,bearing,0)*Vector3.forward;
+        var flow=Quaternion.Euler(0,bearing-transform.eulerAngles.y,0)*Vector3.forward;
         float breeze=wind*(1+gusts*Mathf.Sin(.85f*time)*Mathf.Cos(.31f*time));
         for(int i=0;i<meshes.Count;i++){
             var p=panels[i];

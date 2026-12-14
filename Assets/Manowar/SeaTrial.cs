@@ -94,6 +94,7 @@ public sealed class SeaTrial : MonoBehaviour
     void Start(){
         rig=GetComponent<ShipRig>();
         origin=transform.position;
+        LoadHud();
         lastMark=origin;
         hudScale=Mathf.Clamp(PlayerPrefs.GetFloat(ScaleKey,hudScale),.6f,1.4f);
         english=PlayerPrefs.GetInt(LangKey,english?1:0)!=0;
@@ -351,15 +352,38 @@ public sealed class SeaTrial : MonoBehaviour
     }
     static int Degrees(float angle)=>Mathf.RoundToInt(Mathf.Repeat(angle,360))%360;
 
+    Texture2D medallion;
+    readonly float[] blocks=new float[5];
+    static readonly string[] BlockNames={"Ship","Compass","Map","Commands","Speed"};
+    static readonly string[] BlockRu={"Корабль","Компас","Карта","Команды","Скорость и руль"};
+    static readonly string[] TipsRu={"Руль влево","Раскрыть паруса","Убрать паруса","Руль вправо","Сменить камеру","Настройки интерфейса"};
+    static readonly string[] TipsEn={"Turn to port","Set sails","Furl sails","Turn to starboard","Switch camera","HUD settings"};
+    static string Pref(int index)=>ScaleKey+"."+BlockNames[index];
+
+    void LoadHud(){
+        medallion=Resources.Load<Texture2D>("ShipMedallion");
+        for(int i=0;i<blocks.Length;i++) blocks[i]=Mathf.Clamp(PlayerPrefs.GetFloat(Pref(i),1),.8f,1.3f);
+    }
+
+    static void Rim(float x,float y,float w,float h,float radius){
+        Fill(x,y+2,w,h,new Color(0,0,0,.33f),radius);
+        Fill(x,y,w,h,new Color(.81f,.59f,.27f,.96f),radius);
+        Fill(x+1.45f,y+1.45f,w-2.9f,h-2.9f,new Color(.018f,.077f,.132f,.99f),radius-1);
+    }
+
     void Gauge(float y,string title,float amount,string number,Color tint){
-        Fill(65,y,245,24,Ink,10);
-        Caption(86,y,76,24,title,15,Ivory);
+        Rim(65,y,250,25,10);
+        Caption(95,y,70,24,title,16,Ivory);
         Fill(167,y+8,85,8,new Color(.04f,.18f,.23f),4);
         Fill(167,y+8,85*Mathf.Clamp01(amount),8,tint,4);
-        Caption(252,y,55,24,number,14,Ivory);
+        Caption(253,y,56,24,number,16,Ivory);
     }
 
     void ShipBadge(){
+        if(medallion){
+            GUI.DrawTexture(new Rect(10,10,88,88),medallion,ScaleMode.ScaleToFit,true);
+            return;
+        }
         Fill(12,12,84,84,Brass,42);
         Fill(14,14,80,80,Ink,40);
         for(int i=0;i<3;i++){
@@ -378,9 +402,9 @@ public sealed class SeaTrial : MonoBehaviour
     }
 
     void Compass(float mid,float width){
-        Fill(mid-width/2,12,width,47,Ink,13);
+        Rim(mid-width/2,12,width,47,13);
         Fill(mid-width/2+12,42,width-24,1,Brass);
-        int span=width<380?30:60;
+        int span=width<240?15:(width<420?30:60);
         int start=Mathf.FloorToInt(course/5)*5;
         for(int deg=start-span;deg<=start+span+5;deg+=5){
             float offset=deg-course;
@@ -392,14 +416,30 @@ public sealed class SeaTrial : MonoBehaviour
             if(major) Caption(x-21,14,42,23,mark%45==0?(english?En:Ru)[mark/45]:mark.ToString("000"),15,Ivory);
         }
         Fill(mid-1.5f,35,3,22,Color.white);
-        Fill(mid-32,53,64,25,Ink,10);
+        Rim(mid-32,53,64,26,10);
         Caption(mid-32,52,64,25,Degrees(course).ToString("000")+"°",17,Brass);
     }
 
     void Chart(float right){
         Vector2 center=new Vector2(right-77,77);
-        Fill(center.x-65,12,130,130,Brass,65);
+        Rim(center.x-66,11,132,132,66);
         Fill(center.x-63,14,126,126,new Color(.015f,.17f,.21f,.95f),63);
+        var grid=new Color(.84f,.82f,.58f,.26f);
+        for(int i=-2;i<=2;i++){
+            float u=i*16, reach=Mathf.Sqrt(44*44-u*u);
+            Fill(center.x+u,center.y-reach,1,2*reach,grid);
+            Fill(center.x-reach,center.y+u,2*reach,1,grid);
+        }
+        for(int j=0;j<36;j++){
+            Vector2 spoke=Bearing(j*10);
+            Stroke(center+spoke*(j%3==0?55:59),center+spoke*62,1.3f,Brass);
+        }
+        for(int j=0;j<8;j++){
+            var axis=Bearing(j*45);
+            var edge=center+axis*(j%2==0?39:28);
+            Stroke(center+Bearing(j*45-90)*5,edge,1.5f,grid);
+            Stroke(center+Bearing(j*45+90)*5,edge,1.5f,grid);
+        }
         for(int j=0;j<4;j++){
             Vector2 p=center+Bearing(j*90)*51;
             Caption(p.x-10,p.y-10,20,20,(english?En:Ru)[j*2],14,Ivory);
@@ -417,20 +457,26 @@ public sealed class SeaTrial : MonoBehaviour
         Stroke(center+windDir*18,tip,2,Brass);
         for(int side=-1;side<=1;side+=2)
             Stroke(tip,tip+Bearing(rig.direction+side*145)*8,2,Brass);
-        Fill(center.x-56,143,112,23,Ink,10);
+        Rim(center.x-56,143,112,24,10);
         Caption(center.x-56,143,112,23,(english?"Wind ":"Ветер ")+Degrees(rig.direction).ToString("000")+"°",14,Ivory);
     }
 
     // The same physical keys drive input and the labels below each icon.
     static readonly Key[] Controls={Key.A,Key.W,Key.S,Key.D,Key.Tab,Key.F2};
     static readonly string[] Caps={"A","W","S","D","Tab","F2"};
-    void Commands(float center,float bottom){
+    void Commands(float center,float bottom,Vector2 pointer){
         var keyboard=Keyboard.current;
         float y=bottom-51;
-        Fill(center-149,y-18,298,63,Ink,15);
+        Rim(center-149,y-18,298,63,15);
         for(int i=0;i<Controls.Length;i++){
             float x=center+(i-2.5f)*48;
             bool down=keyboard!=null && keyboard[Controls[i]].isPressed;
+            bool hover=!options && new Rect(x-23,y-17,46,60).Contains(pointer);
+            if(hover){
+                Fill(x-21,y-15,42,56,new Color(1,.75f,.3f,.19f),6);
+                Rim(center-123,y-54,246,30,9);
+                Caption(center-123,y-54,246,30,Caps[i]+"  ·  "+(english?TipsEn:TipsRu)[i],16,Ivory);
+            }
             Color gold=down?Color.white:Brass;
             var p=new Vector2(x,y);
             if(i==0 || i==3){
@@ -472,34 +518,63 @@ public sealed class SeaTrial : MonoBehaviour
         var saved=GUI.matrix;
         float zoom=Mathf.Min(Screen.width/1500f,Screen.height/850f)*hudScale;
         float w=Screen.width/zoom, h=Screen.height/zoom;
-        GUI.matrix=Matrix4x4.Scale(new Vector3(zoom,zoom,1));
+        Vector2 pointer=Event.current.mousePosition;
+        void Scale(int i){
+            float value=zoom*blocks[i];
+            GUI.matrix=saved*Matrix4x4.Scale(new Vector3(value,value,1));
+        }
         if(showInstruments && Event.current.type==EventType.Repaint){
-            lettering??=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,wordWrap=false,padding=new RectOffset()};
+            lettering??=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,wordWrap=false,padding=new RectOffset(),margin=new RectOffset()};
+            Scale(0);
             Gauge(15,english?"Hull":"Корпус",hullCondition,Mathf.RoundToInt(100*hullCondition)+"%",new Color(.32f,.81f,.5f));
             Gauge(42,english?"Sails":"Паруса",sailCondition,Mathf.RoundToInt(100*sailCondition)+"%",new Color(.31f,.72f,.96f));
             Gauge(69,english?"Crew":"Команда",crew/(float)Mathf.Max(1,crewCapacity),crew.ToString(),Brass);
             ShipBadge();
-            Commands(w*.5f,h);
-            Compass(w*.5f,Mathf.Min(630,w-650));
-            Chart(w);
-            Fill(w-175,h-97,160,81,Ink,15);
+            Scale(1);
+            float freeWidth=w-2*(315*blocks[0]+12);
+            Compass(w*.5f/blocks[1],Mathf.Min(630,freeWidth/blocks[1]));
+            Scale(2);
+            Chart(w/blocks[2]);
+            Scale(3);
+            Commands(w*.5f/blocks[3],h/blocks[3],pointer/(zoom*blocks[3]));
+            Scale(4);
+            w/=blocks[4]; h/=blocks[4];
+            Rim(w-175,h-97,160,81,15);
             string knots=(speed/.514444f).ToString("F1",System.Globalization.CultureInfo.InvariantCulture);
             Caption(w-175,h-95,160,31,english?knots+" kn":knots.Replace('.',',')+" уз.",23,Ivory);
             Caption(w-175,h-64,160,20,(english?"Rudder ":"Руль ")+helm.ToString("+0%;-0%;0%"),15,Brass);
-            Caption(w-175,h-43,160,20,(english?"Canvas ":"Раскрыто ")+Mathf.RoundToInt(100*rig.sailArea)+"%",14,Ivory);
+            Caption(w-175,h-43,160,20,(english?"Canvas ":"Раскрыто ")+Mathf.RoundToInt(100*rig.sailArea)+"%",15,Ivory);
         }
         GUI.matrix=saved;
         if(!options) return;
-        float x=(Screen.width-314)*.5f,y=(Screen.height-158)*.5f;
-        Fill(x,y,314,158,Ink,12);
-        GUI.Label(new Rect(x+18,y+12,280,25),(english?"HUD scale  ":"Размер интерфейса  ")+Mathf.RoundToInt(100*hudScale)+"%");
-        float next=GUI.HorizontalSlider(new Rect(x+18,y+44,278,22),hudScale,.6f,1.4f);
-        if(next!=hudScale){hudScale=next; PlayerPrefs.SetFloat(ScaleKey,next);}
-        if(GUI.Button(new Rect(x+18,y+72,278,30),english?"Язык — Русский":"Language — English")){
+        float panelScale=Mathf.Min(1.5f,Mathf.Min(Screen.width/416f,Screen.height/436f));
+        float x=(Screen.width/panelScale-390)*.5f,y=(Screen.height/panelScale-410)*.5f;
+        GUI.matrix=saved*Matrix4x4.Scale(new Vector3(panelScale,panelScale,1));
+        Rim(x,y,390,410,15);
+        GUI.Label(new Rect(x+20,y+12,350,24),english?"NAVAL HUD":"МОРСКОЙ ИНТЕРФЕЙС");
+        for(int i=-1;i<blocks.Length;i++){
+            float row=y+43+(i+1)*48;
+            string title=i<0?(english?"Overall scale":"Общий масштаб"):(english?BlockNames:BlockRu)[i];
+            float value=i<0?hudScale:blocks[i];
+            GUI.Label(new Rect(x+20,row,260,22),title);
+            GUI.Label(new Rect(x+318,row,60,22),Mathf.RoundToInt(value*100)+"%");
+            float next=GUI.HorizontalSlider(new Rect(x+21,row+23,348,18),value,i<0 ? .6f : .8f,i<0?1.4f:1.3f);
+            if(next==value) continue;
+            if(i<0) hudScale=next; else blocks[i]=next;
+            PlayerPrefs.SetFloat(i<0?ScaleKey:Pref(i),next);
+        }
+        if(GUI.Button(new Rect(x+20,y+330,198,29),english?"Язык — Русский":"Language — English")){
             english=!english;
             PlayerPrefs.SetInt(LangKey,english?1:0);
         }
-        if(GUI.Button(new Rect(x+18,y+112,278,30),english?"Close · F2":"Закрыть · F2")){ options=false; PlayerPrefs.Save(); }
+        if(GUI.Button(new Rect(x+228,y+330,142,29),english?"Reset scale":"Сброс масштаба")){
+            hudScale=.85f; PlayerPrefs.SetFloat(ScaleKey,hudScale);
+            for(int i=0;i<blocks.Length;i++){ blocks[i]=1; PlayerPrefs.SetFloat(Pref(i),1); }
+        }
+        if(GUI.Button(new Rect(x+20,y+367,350,30),english?"Close · F2":"Закрыть · F2")){
+            options=false; PlayerPrefs.Save();
+        }
+        GUI.matrix=saved;
     }
 
     void Update(){

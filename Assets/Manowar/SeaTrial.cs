@@ -148,6 +148,8 @@ public sealed class SeaTrial : MonoBehaviour
         ocean.SetTexture("_Beam",beam);
         mirror=new GameObject("Sea reflection").AddComponent<Camera>();
         mirror.CopyFrom(orbit);
+        mirror.enabled=false;
+        mirror.eventMask=0;
         mirror.depth=orbit.depth-2;
         mirror.cullingMask=orbit.cullingMask & ~(1<<water.layer);
         mirror.useOcclusionCulling=false;
@@ -193,19 +195,24 @@ public sealed class SeaTrial : MonoBehaviour
     }
 
     void Reflect(){
-        mirror.enabled=reflections;
-        ocean.SetFloat("_Reflect",reflections?1:0);
-        if(!reflections) return;
         var cam=orbit.transform;
+        // Skip the pass when the full view points above the sea, including telescope zoom.
+        float halfY=Mathf.Tan(.5f*orbit.fieldOfView*Mathf.Deg2Rad);
+        float lowest=cam.forward.y-halfY*(Mathf.Abs(cam.up.y)+orbit.aspect*Mathf.Abs(cam.right.y));
+        bool render=reflections && mirrorStrength>0 && cam.position.y>.2f && lowest<.05f;
+        mirror.enabled=render;
+        ocean.SetFloat("_Reflect",render?1:0);
+        if(!render){
+            ocean.SetMatrix("_MirrorVP",Matrix4x4.identity);
+            return;
+        }
         mirror.transform.SetPositionAndRotation(Vector3.Reflect(cam.position,Vector3.up),
             Quaternion.LookRotation(Vector3.Reflect(cam.forward,Vector3.up),Vector3.Reflect(cam.up,Vector3.up)));
         mirror.aspect=orbit.aspect;
         mirror.fieldOfView=orbit.fieldOfView;
         mirror.ResetProjectionMatrix();
         var view=mirror.worldToCameraMatrix;
-        var normal=view.MultiplyVector(Vector3.up);
-        var point=view.MultiplyPoint(new Vector3(0,-.15f,0));
-        mirror.projectionMatrix=mirror.CalculateObliqueMatrix(new Vector4(normal.x,normal.y,normal.z,-Vector3.Dot(point,normal)));
+        // Keep a regular frustum at steep deck angles. Timber clips the submerged hull.
         ocean.SetMatrix("_MirrorVP",mirror.projectionMatrix*view);
     }
 

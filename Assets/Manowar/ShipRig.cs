@@ -87,8 +87,30 @@ public class ShipRig : MonoBehaviour
         return m;
     }
 
+    // The two Manowar courses have clews well aft and below deck level.
+    // Correct runtime copies only, including the sheets sharing each clew.
+    static bool Course(Panel p) => !p.flag && Mathf.Abs(p.b.x-p.a.x)>34f
+        && p.a.y<34f && p.a.y>29f;
+
+    void SetClew(ref Vector3 corner, Vector3 head){
+        var old=corner;
+        corner.y=Mathf.Max(17f,corner.y);
+        corner.z=head.z;
+        for(int j=0;j<lines.Length;j++)
+            if((lines[j]-old).sqrMagnitude<.0001f) lines[j]=corner;
+    }
+
     void Start(){
         if(!source || panels==null){Debug.LogError("Run Tools/Manowar/Prepare rig first",this);enabled=false;return;}
+        panels=(Panel[])panels.Clone();
+        lines=(Vector3[])lines.Clone();
+        for(int i=0;i<panels.Length;i++){
+            var p=panels[i];
+            if(!Course(p)) continue;
+            SetClew(ref p.c,p.b);
+            SetClew(ref p.d,p.a);
+            panels[i]=p;
+        }
         var cloth=Paint(new Color(.92f,.83f,.64f));
         var banner=Paint(new Color(.62f,.08f,.04f));
         var rope=Paint(new Color(.16f,.095f,.055f));
@@ -124,6 +146,7 @@ public class ShipRig : MonoBehaviour
         var flow=Quaternion.Euler(0,direction,0)*Vector3.forward;
         for(int i=0;i<meshes.Count;i++){
             var p=panels[i];
+            bool course=Course(p);
             var normal=Vector3.Cross(p.b-p.a,p.d-p.a).normalized;
             float pressure=Vector3.Dot(normal,flow)*wind;
             float size=Mathf.Min(3,(p.b-p.a).magnitude*.1f);
@@ -131,7 +154,14 @@ public class ShipRig : MonoBehaviour
                 float u=x/(float)N,v=y/(float)N;
                 var pos=Vector3.Lerp(Vector3.Lerp(p.a,p.b,u),Vector3.Lerp(p.d,p.c,u),v);
                 float wave=Mathf.Sin(Time.time*4+u*9-v*3+i);
-                pos+=p.flag ? Vector3.right*(v*wave*wind) :
+                if(course){
+                    float arch=4*u*(1-u);
+                    pos.y+=2f*v*arch;
+                    // Maintain clearance even in a headwind. Leave both clews fixed.
+                    float fullness=Mathf.Max(0,flow.z+.05f*wave)*wind;
+                    pos.z+=arch*(.55f+1.6f*v+4*v*(1-v)*1.65f*fullness);
+                }
+                else pos+=p.flag ? Vector3.right*(v*wave*wind) :
                     normal*(16*u*(1-u)*v*(1-v)*size*(pressure+.07f*wave*wind));
                 points[y*(N+1)+x]=pos;
             }

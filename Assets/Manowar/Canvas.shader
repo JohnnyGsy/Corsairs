@@ -20,12 +20,13 @@ Shader "Corsairs/Sailcloth" {
     float3 n=SafeNormalize(i.n)*IS_FRONT_VFACE(face,1.0,-1.0);
     Light sun=GetMainLight();
     float d=dot(n,sun.direction);
-    float2 p=i.uv*float2(12,6);
+    float2 p=i.uv*float2(14,3);
     float2 width=max(fwidth(p),0.001);
     float2 seam=saturate((.025+width*.5-abs(frac(p+.5)-.5))/width);
+    float fold=.045*sin(p.x*6.283+.8*sin(p.y*3))+.028*sin(p.x*12.566+p.y);
     float thread=sin(p.x*72)*sin(p.y*106)*saturate(1-45*max(width.x,width.y));
-    float3 albedo=_Tint.rgb*(1-.22*max(seam.x,seam.y)+.065*thread+.03*sin(p.x*6.283));
-    float3 lightColor=.24+sun.color*(.65*saturate(d)+.55*saturate(-d)*float3(1,.81,.57));
+    float3 albedo=_Tint.rgb*(1+fold-.13*max(seam.x,seam.y)+.065*thread+.03*sin(p.x*6.283));
+    float3 lightColor=float3(.32,.355,.39)+sun.color*(.61*saturate(d)+.52*saturate(-d)*float3(1,.96,.9));
     return float4(MixFog(albedo*lightColor,i.fog),1);
  }
  ENDHLSL

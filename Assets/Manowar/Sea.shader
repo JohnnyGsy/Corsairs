@@ -16,6 +16,8 @@ Shader "Corsairs/OpenSea" {
  float4x4 _ShipLocal;
  float4x4 _MirrorVP;
  float _Reflect;
+ float _Speed;
+ float _Run;
  float4 _Waves[12];
  float _Clock;
  struct V { float4 pos:SV_POSITION; float3 world:TEXCOORD0; float3 n:TEXCOORD1; float crest:TEXCOORD2; };
@@ -69,6 +71,11 @@ Shader "Corsairs/OpenSea" {
     float noise=a.x*.42+b.y*.38+c.x*.2;
     float foam=smoothstep(.33,.58,i.crest+.39*(noise-.46));
     foam=max(foam,edge*smoothstep(.28,.68,noise+.17*edge+.17*i.crest));
+    float aft=-hull.z-31;
+    float wakeBand=abs(abs(hull.x)-(4+max(0,aft)*.155));
+    float wake=(1-smoothstep(.3,3.8+.052*max(0,aft),wakeBand))*smoothstep(-3,6,aft);
+    wake*=saturate(_Speed/6)*(1-smoothstep(18,110,aft))*saturate((_Run-aft)*.25);
+    foam=max(foam,wake*smoothstep(.28,.65,noise));
     col*=1-.26*edge;
     col=lerp(col,float3(.77,.91,.94),foam);
     return float4(lerp(col,float3(.66,.79,.91),smoothstep(240,1250,dist)),1);

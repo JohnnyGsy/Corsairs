@@ -98,7 +98,8 @@ public sealed class SeaTrial : MonoBehaviour
 #endif
 
     void Start(){
-        if(!GetComponent<DeckCrew>()) gameObject.AddComponent<DeckCrew>();
+        deckCrew=GetComponent<DeckCrew>();
+        if(!deckCrew) deckCrew=gameObject.AddComponent<DeckCrew>();
         outerFov=orbit.fieldOfView; outerNear=orbit.nearClipPlane;
         rig=GetComponent<ShipRig>();
         origin=transform.position;
@@ -288,7 +289,26 @@ public sealed class SeaTrial : MonoBehaviour
     [Range(55,100)] public float deckFov=78;
     [Range(.02f,.5f)] public float deckSensitivity=.13f;
     [Range(0,1)] public float horizonStability=.55f;
+    DeckCrew deckCrew;
     DeckSurface surfacePath;
+
+    bool TryWalk(Vector3 delta){
+        Vector3 next=foot;
+        surfacePath.Move(ref next,delta);
+        if(next==foot || (deckCrew && !deckCrew.AllowsPlayer(foot,next))) return false;
+        foot=next;
+        return true;
+    }
+
+    void WalkDeck(Vector3 delta){
+        int steps=Mathf.Max(1,Mathf.CeilToInt(delta.magnitude/.05f));
+        delta/=steps;
+        for(int i=0;i<steps;i++){
+            if(TryWalk(delta)) continue;
+            if(delta.x!=0 && TryWalk(new Vector3(delta.x,0,0))) continue;
+            if(delta.z!=0) TryWalk(new Vector3(0,0,delta.z));
+        }
+    }
     Vector3 foot=new Vector3(3.55f,12.8f,-24.5f);
     static readonly Vector3 Wheel=new Vector3(0,12.8f,-24.5f);
     float jump, verticalSpeed, eye=1.73f, outerFov, outerNear;
@@ -352,7 +372,7 @@ public sealed class SeaTrial : MonoBehaviour
             float z=(keys.wKey.isPressed?1:0)-(keys.sKey.isPressed?1:0);
             float pace=crouch ? 1.45f : (keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed ? 5.4f : 2.8f);
             var step=Quaternion.Euler(0,lookX,0)*Vector3.ClampMagnitude(new Vector3(x,0,z),1);
-            surfacePath.Move(ref foot,step*(pace*Mathf.Min(dt,.1f)));
+            WalkDeck(step*(pace*Mathf.Min(dt,.1f)));
             if(keys.spaceKey.wasPressedThisFrame && !crouch && jump<=0) verticalSpeed=3.4f;
         }
         verticalSpeed-=9.81f*dt;

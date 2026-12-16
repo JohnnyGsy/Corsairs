@@ -5,14 +5,18 @@ using UnityEngine;
 
 public sealed class DeckCrew : MonoBehaviour
 {
-    // One clockwise circuit, three shuttles and two fixed watches.
-    static readonly int[] Circuit={25,26,27,16,17,30,0,1,2,3,4,32,33,5,37,8,35,36,9,10,11,12,13,31,14,15,18,19,20,21};
-    static readonly int[] Stairs={58,57,56,37,8,79,7};
-    static readonly int[] Below={60,59,61};
-    static readonly int[] Stern={24,22};
-    static readonly int[] BowWatch={34}, SternWatch={23};
-    // Progressive distribution keeps existing sailors in place when count changes.
-    static readonly int[] Slots={0,15,7,22,11,26,4,18,9,24,2,16,13,28,6,20,1,14,8,23,3,17,10,25,5,19,12};
+    // One sailor per stretch or lookout. The stair landing (37) belongs to one route.
+    static readonly int[][] Zones={
+        new[]{0,1,2},new[]{9,10,11},new[]{34},new[]{23},
+        new[]{58,57,56,37},new[]{60,59,61},new[]{24,22},new[]{25,26,27},
+        new[]{18,19,20},new[]{5,78,6},new[]{8,79,7},new[]{3,4,32,33},
+        new[]{12,13,31},new[]{16,17,30},new[]{14,15},new[]{21},
+        new[]{28,29},new[]{36,35},new[]{63},new[]{64},new[]{65},new[]{67},
+        new[]{68},new[]{69},new[]{41},new[]{42},new[]{43},new[]{44},
+        new[]{49},new[]{50},new[]{51},new[]{52}
+    };
+    const float PlayerRadius=.62f;
+    SeaTrial.CrewMode lastMode;
     SeaTrial trial;
     int active;
     readonly System.Random random=new System.Random(621);
@@ -21,8 +25,8 @@ public sealed class DeckCrew : MonoBehaviour
     const int Bones=27;
     readonly int[] parent=new int[Bones];
     readonly Vector3[] offset=new Vector3[Bones];
-    readonly Quaternion[,] rotation=new Quaternion[17,Bones];
-    readonly Vector3[] root=new Vector3[17];
+    readonly Quaternion[,] rotation=new Quaternion[29,Bones];
+    readonly Vector3[] root=new Vector3[29];
     readonly Vector3[] points=new Vector3[80];
     readonly Sailor[] sailors=new Sailor[32];
     DeckSurface deck;
@@ -32,7 +36,7 @@ public sealed class DeckCrew : MonoBehaviour
     sealed class Sailor {
         public Transform body;
         public Transform[] joints=new Transform[Bones];
-        public float speed,blend,nextPose,restIn;
+        public float speed,blend,nextPose,restIn,run,yaw,blocked;
         public int[] route;
         public int index,step=1;
         public float phase,wait;
@@ -48,9 +52,9 @@ public sealed class DeckCrew : MonoBehaviour
         for(int i=0;i<Bones;i++) parent[i]=r.ReadInt32();
         for(int i=0;i<Bones;i++) offset[i]=Vec(r);
         long start=r.BaseStream.Position;
-        // Stand is the GM bind pose. Walk frames 120..135 loop back at 136.
-        for(int k=0;k<=16;k++){
-            int frame=k==0?0:119+k;
+        // Stand is the GM bind pose. Walk frames 120..135 loop back at 136. Run uses 137..148.
+        for(int k=0;k<=28;k++){
+            int frame=k==0?0:k<=16?119+k:137+k-17;
             r.BaseStream.Position=start+12*frame;
             root[k]=Vec(r);
             for(int i=0;i<Bones;i++){
@@ -63,9 +67,16 @@ public sealed class DeckCrew : MonoBehaviour
     void Pose(Sailor s){
         int a=1+(int)s.phase, b=1+((int)s.phase+1)%16;
         float u=s.phase-(int)s.phase;
-        s.joints[0].localPosition=Vector3.Lerp(root[0],Vector3.Lerp(root[a],root[b],u),s.blend);
-        for(int i=0;i<Bones;i++)
-            s.joints[i].localRotation=Quaternion.Slerp(rotation[0,i],Quaternion.Slerp(rotation[a,i],rotation[b,i],u),s.blend);
+        float f=s.phase*.75f;
+        int r=17+(int)f, t=17+((int)f+1)%12;
+        float v=f-(int)f;
+        var hip=Vector3.Lerp(Vector3.Lerp(root[a],root[b],u),Vector3.Lerp(root[r],root[t],v),s.run);
+        s.joints[0].localPosition=Vector3.Lerp(root[0],hip,s.blend);
+        for(int i=0;i<Bones;i++){
+            var walk=Quaternion.Slerp(rotation[a,i],rotation[b,i],u);
+            var motion=s.run>0 ? Quaternion.Slerp(walk,Quaternion.Slerp(rotation[r,i],rotation[t,i],v),s.run) : walk;
+            s.joints[i].localRotation=Quaternion.Slerp(rotation[0,i],motion,s.blend);
+        }
     }
 
     static Mesh ReadModel(byte[] bytes,Matrix4x4[] bind){
@@ -119,6 +130,12 @@ public sealed class DeckCrew : MonoBehaviour
             float Value(int k)=>float.Parse(fields[k],CultureInfo.InvariantCulture);
             points[int.Parse(fields[0].Substring(6))]=new Vector3(Value(1),Value(2),Value(3));
         }
+        for(int n=63;n<=69;n++) if(n!=66) points[n].x=n<66?-4.6f:4.6f;
+        points[44].x=-4.4f;
+        points[49].x=4.4f;
+        points[50].x=4.85f;
+        points[51].x=4.65f;
+        points[11].x=3.8f;
         trial=GetComponent<SeaTrial>();
         if(!trial) enabled=false;
     }
@@ -126,8 +143,8 @@ public sealed class DeckCrew : MonoBehaviour
     float Rand(float min,float max)=>Mathf.Lerp(min,max,(float)random.NextDouble());
 
     Sailor Spawn(int i){
-        var route=i==2?BowWatch:i==3?SternWatch:i==4?Stairs:i==5?Below:i==6?Stern:Circuit;
-        int index=route==Circuit?Slots[i<2?i:i-5]:0;
+        var route=Zones[i];
+        int index=0;
         var s=new Sailor{route=route,index=index,speed=Rand(1.09f,1.48f),
             wait=Rand(0,1.8f),restIn=Rand(6,22),phase=Rand(0,15)};
         s.body=new GameObject("Sailor "+(i+1)).transform;
@@ -150,12 +167,25 @@ public sealed class DeckCrew : MonoBehaviour
         var p=points[route[index]];
         if(deck.Floor(p.x,p.z,p.y,out float y)) p.y=y;
         s.body.localPosition=p;
-        s.body.localRotation=route.Length==1 ? Quaternion.Euler(0,i==2?0:180,0) : Facing(Target(s)-p);
+        s.yaw=i==2?0:i==3 || i==15?180:Mathf.Sign(p.x)*90;
+        s.body.localRotation=route.Length==1 ? Quaternion.Euler(0,s.yaw,0) : Facing(Target(s)-p);
         return s;
     }
 
     Vector3 Target(Sailor s)=>points[s.route[(s.index+s.step+s.route.Length)%s.route.Length]];
     static Quaternion Facing(Vector3 delta)=>Quaternion.LookRotation(new Vector3(delta.x,0,delta.z));
+
+    // Called from the same local deck movement loop as the player's floor test.
+    internal bool AllowsPlayer(Vector3 p,Vector3 next){
+        for(int i=0;i<active;i++){
+            var other=sailors[i].body.localPosition;
+            if(Mathf.Abs(other.y-next.y)>1.1f) continue;
+            var a=new Vector2(p.x-other.x,p.z-other.z);
+            var b=new Vector2(next.x-other.x,next.z-other.z);
+            if(b.sqrMagnitude<PlayerRadius*PlayerRadius && b.sqrMagnitude<a.sqrMagnitude) return false;
+        }
+        return true;
+    }
 
     // Only reject steps that decrease separation, so an overlap can clear.
     bool Clear(Sailor s,Vector3 p,Vector3 next){
@@ -165,7 +195,7 @@ public sealed class DeckCrew : MonoBehaviour
             float d=(next-other).sqrMagnitude;
             return d<radius*radius && d<(p-other).sqrMagnitude;
         }
-        if(trial.PlayerOnDeck && Blocked(trial.PlayerFoot,.74f)) return false;
+        if(trial.PlayerOnDeck && Blocked(trial.PlayerFoot,PlayerRadius)) return false;
         for(int i=0;i<active;i++)
             if(sailors[i]!=s && Blocked(sailors[i].body.localPosition,.62f)) return false;
         return true;
@@ -194,8 +224,9 @@ public sealed class DeckCrew : MonoBehaviour
 
     float Advance(Sailor s,float dt,bool alarm,bool storm){
         if(s.route.Length==1){
-            float yaw=s.route==BowWatch?0:180;
-            s.body.localRotation=Quaternion.Euler(0,yaw+Mathf.Sin(Time.time*.44f+s.phase)*(alarm?55:26),0);
+            float yaw=s.yaw+(storm?150:0);
+            s.body.localRotation=Quaternion.RotateTowards(s.body.localRotation,
+                Quaternion.Euler(0,yaw+Mathf.Sin(Time.time*(alarm?1.8f:.44f)+s.phase)*(alarm?65:20),0),dt*135);
             return 0;
         }
         if(!alarm && s.wait>0){ s.wait-=dt; return 0; }
@@ -209,7 +240,7 @@ public sealed class DeckCrew : MonoBehaviour
         d.y=0;
         if(d.sqrMagnitude<.0064f){
             s.index=(s.index+s.step+s.route.Length)%s.route.Length;
-            if(s.route!=Circuit && (s.index==0 || s.index==s.route.Length-1)){
+            if((s.index==0 || s.index==s.route.Length-1)){
                 s.step=-s.step;
                 s.wait=alarm?0:Rand(1,3);
             }
@@ -218,9 +249,17 @@ public sealed class DeckCrew : MonoBehaviour
         var face=Facing(d);
         s.body.localRotation=Quaternion.RotateTowards(s.body.localRotation,face,dt*(alarm?360:230));
         if(Quaternion.Angle(s.body.localRotation,face)>35) return 0;
-        float distance=Mathf.Min(d.magnitude,dt*s.speed*(alarm?1.32f:storm ? .78f:1f));
+        float distance=Mathf.Min(d.magnitude,dt*s.speed*(alarm?2.15f:storm ? .48f:1f));
         var forward=d.normalized*distance;
-        if(TryStep(s,p,forward,false)) return distance;
+        if(TryStep(s,p,forward,false)){ s.blocked=0; return distance; }
+        s.blocked+=dt;
+        if(s.blocked>.65f){
+            // Swap ends of this segment; avoid waiting forever on an occupied goal.
+            s.index+=s.step;
+            s.step=-s.step;
+            s.blocked=0;
+            return 0;
+        }
         // Wait for an occupied waypoint instead of circling it indefinitely.
         if(d.sqrMagnitude<.64f) return 0;
         var right=Vector3.Cross(Vector3.up,forward);
@@ -234,6 +273,7 @@ public sealed class DeckCrew : MonoBehaviour
         while(active<count){
             if(sailors[active]==null) sailors[active]=Spawn(active);
             sailors[active].body.gameObject.SetActive(true);
+            sailors[active].wait=0;
             active++;
         }
         float dt=Mathf.Min(.06f,Time.deltaTime);
@@ -241,11 +281,21 @@ public sealed class DeckCrew : MonoBehaviour
         bool alarm=trial.crewMode==SeaTrial.CrewMode.Alarm;
         bool storm=trial.crewMode==SeaTrial.CrewMode.Storm ||
             (trial.crewMode==SeaTrial.CrewMode.Automatic && trial.seaState>=1.6f);
+        var mode=alarm?SeaTrial.CrewMode.Alarm:storm?SeaTrial.CrewMode.Storm:SeaTrial.CrewMode.Sailing;
+        bool changed=lastMode!=mode;
+        lastMode=mode;
         var eye=trial.orbit?trial.orbit.transform.position:transform.position;
         for(int i=0;i<active;i++){
             var s=sailors[i];
-            float moved=Advance(s,dt,alarm,storm);
-            s.phase=(s.phase+moved*(15f/1.3f))%16f;
+            if(changed){
+                s.wait=s.blocked=s.nextPose=0;
+                s.restIn=Rand(6,22);
+            }
+            float moved=0;
+            int steps=Mathf.CeilToInt(dt/.03f);
+            for(int j=0;j<steps;j++) moved+=Advance(s,dt/steps,alarm,storm);
+            s.run=Mathf.MoveTowards(s.run,alarm?1:0,dt*5);
+            s.phase=(s.phase+moved*Mathf.Lerp(15f/1.3f,16f/2.2f,s.run))%16f;
             s.blend=Mathf.MoveTowards(s.blend,moved>0?1:0,dt*6);
             float sq=(eye-s.body.position).sqrMagnitude;
             if(sq>1600 && Time.time<s.nextPose) continue;

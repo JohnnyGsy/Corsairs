@@ -28,6 +28,12 @@ public sealed class SeaTrial : MonoBehaviour
     [Range(1,18)] public float maxKnots=11;
     public bool showInstruments=true;
     float course, speed, helm, turn, heel, travel, lookX, lookY;
+    [Header("Visible crew")]
+    [Range(0,32)] public int visibleSailors=16;
+    public enum CrewMode { Automatic, Sailing, Storm, Alarm }
+    public CrewMode crewMode=CrewMode.Automatic;
+    internal bool PlayerOnDeck=>deck;
+    internal Vector3 PlayerFoot=>foot;
     bool deck;
     Quaternion lean=Quaternion.identity;
     Quaternion level=Quaternion.identity;

@@ -105,12 +105,25 @@ public sealed class DeckCrew : MonoBehaviour
         return new Mesh{vertices=vertices,normals=normals,uv=uv,triangles=tri,bindposes=bind,boneWeights=weights};
     }
 
+    // SHA-256 of the nine length-prefixed entries written by CrewImport.
+    public static bool ValidCrewData(byte[] bytes){
+        if(bytes==null || bytes.Length!=335144) return false;
+        using var sha=System.Security.Cryptography.SHA256.Create();
+        return string.Equals(BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-",""),
+            "ac5f991a60d9e5797c1b12bb7ddb6d70b58202b648d3b62f7272acd7871926fe",
+            StringComparison.OrdinalIgnoreCase);
+    }
+
     void Start(){
         var data=Resources.Load<TextAsset>("LocalCrew");
         var path=Resources.Load<TextAsset>("manowar1_path");
-        if(!data || !path){ enabled=false; return; }
+        var payload=data ? data.bytes : null;
+        if(!path || !ValidCrewData(payload)){
+            enabled=false;
+            return;
+        }
         deck=new DeckSurface(path.bytes);
-        using var reader=new BinaryReader(new MemoryStream(data.bytes));
+        using var reader=new BinaryReader(new MemoryStream(payload));
         byte[] Next()=>reader.ReadBytes(reader.ReadInt32());
         models=new byte[6][];
         for(int i=0;i<6;i++) models[i]=Next();

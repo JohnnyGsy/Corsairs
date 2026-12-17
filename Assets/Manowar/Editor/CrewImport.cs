@@ -21,6 +21,46 @@ internal static class CrewImport
         ("Manowar1.ini", "41306e1a0aee2c4ecc417f959d160e3f4f6ac1db715da989b17a560114472429"),
     };
 
+    const string asset="Assets/Manowar/Resources/LocalCrew.bytes";
+    const string SessionKey="Corsairs.CrewChecked.064";
+
+    [InitializeOnLoadMethod]
+    static void Register(){
+        EditorApplication.playModeStateChanged-=OnPlay;
+        EditorApplication.playModeStateChanged+=OnPlay;
+        if(!Application.isBatchMode && !SessionState.GetBool(SessionKey,false))
+            EditorApplication.delayCall+=OnOpen;
+    }
+
+    static void OnOpen(){
+        if(EditorApplication.isCompiling || EditorApplication.isUpdating){
+            EditorApplication.delayCall+=OnOpen;
+            return;
+        }
+        SessionState.SetBool(SessionKey,true);
+        if(!EditorApplication.isPlayingOrWillChangePlaymode) Check(false);
+    }
+
+    static void OnPlay(PlayModeStateChange state){
+        if(state==PlayModeStateChange.ExitingEditMode &&
+           UnityEngine.Object.FindFirstObjectByType<SeaTrial>()!=null) Check(false);
+    }
+
+    [MenuItem("Corsairs/Check Crew Resources")]
+    static void ManualCheck()=>Check(true);
+
+    static void Check(bool reportSuccess){
+        var path=Resources.Load<TextAsset>("manowar1_path");
+        var data=AssetDatabase.LoadAssetAtPath<TextAsset>(asset);
+        if(!path) Debug.LogError("Нет manowar1_path.bytes. Восстанови файл из Git в Assets/Manowar/Resources для ходьбы и экипажа.");
+        if(!data || !DeckCrew.ValidCrewData(data.bytes)){
+            var reason=data ? "Повреждён или несовместим " : "Отсутствует ";
+            Debug.LogWarning(reason+asset+". Матросы не появятся. Вне Play выбери Corsairs → Import Crew v2 и открой GPK_Crew_v2.zip.");
+            return;
+        }
+        if(path && reportSuccess) Debug.Log("Экипаж готов. LocalCrew.bytes проверен, manowar1_path.bytes найден. Запусти OceanTest.");
+    }
+
     [MenuItem("Corsairs/Import Crew v2")]
     static void Import(){
         if(EditorApplication.isPlayingOrWillChangePlaymode){
@@ -45,10 +85,12 @@ internal static class CrewImport
                 writer.Write(data.Length);
                 writer.Write(data);
             }
-            const string asset="Assets/Manowar/Resources/LocalCrew.bytes";
-            File.WriteAllBytes(asset,buffer.ToArray());
+            var payload=buffer.ToArray();
+            if(!DeckCrew.ValidCrewData(payload)) throw new InvalidDataException("LocalCrew.bytes");
+            Directory.CreateDirectory("Assets/Manowar/Resources");
+            File.WriteAllBytes(asset,payload);
             AssetDatabase.ImportAsset(asset,ImportAssetOptions.ForceUpdate);
-            Debug.Log("Экипаж импортирован. Запусти OceanTest.");
+            Check(true);
         } catch(Exception ex){
             Debug.LogError("Проверь GPK_Crew_v2.zip — "+ex.Message);
         }

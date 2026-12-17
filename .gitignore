@@ -47,3 +47,7 @@ crashlytics-build.properties
 /SourceMaterials/
 /Assets/Manowar/Resources/LocalCrew.bytes*
 /GPK_Crew*.zip
+
+/Assets/Manowar/Resources/Fleet/
+/Assets/Manowar/Resources/Fleet.meta
+GPK_Fleet*.zip

@@ -12,6 +12,9 @@ public sealed partial class SeaTrial
     static readonly float[] Rates={9.5f,16.2f,14.3f};
     readonly ShipRig[] fleet=new ShipRig[3];
     ShipRig originalRig;
+    static readonly float[] SizeFactor={1f,.56f,.81f};
+    static readonly float[] DeckOffset={0f,-1.6f,-1.1f};
+    float Draft(int id)=>waterline+DeckOffset[id];
     bool choosing;
     int chosen;
     float oldSpeed;
@@ -25,6 +28,10 @@ public sealed partial class SeaTrial
         if(!k.f3Key.wasPressedThisFrame) return;
         choosing=!choosing;
         if(!choosing) return;
+        LoadFleet();
+    }
+
+    void LoadFleet(){
         for(int i=1;i<3;i++){
             var prefab=Resources.Load<GameObject>("Fleet/"+ShipIds[i]);
             fleet[i]=prefab && !prefab.GetComponent<SeaTrial>() ? prefab.GetComponent<ShipRig>() : null;

@@ -33,14 +33,24 @@ public class ShipRig : MonoBehaviour
         var root=Selection.activeTransform;
         if (!root || !root.Find("manowar1"))
             throw new InvalidOperationException("Select Manowar1 prefab root in Hierarchy.");
+        BuildRig(root,"manowar1",null,19,77);
+    }
+
+    public static void BuildRig(Transform root,string idPrefix,Dictionary<string,byte[]> files,int expectedPanels,int expectedLines){
         var anchors=new Dictionary<string,Vector3>();
         var ends=new Dictionary<string,Vector3>();
         var surfaces=new List<Panel>();
         foreach(var t in root.GetComponentsInChildren<Transform>(true))
         {
             string file="Assets/Manowar/Editor/Data/"+t.name+".bytes";
-            if(!t.name.StartsWith("manowar1") || !File.Exists(file)) continue;
-            var bytes=File.ReadAllBytes(file);
+            if(!t.name.StartsWith(idPrefix)) continue;
+            byte[] bytes;
+            if(files!=null){
+                if(!files.TryGetValue(t.name+".gm",out bytes)) continue;
+            }else{
+                if(!File.Exists(file)) continue;
+                bytes=File.ReadAllBytes(file);
+            }
             int I(int p)=>BitConverter.ToInt32(bytes,p);
             float F(int p)=>BitConverter.ToSingle(bytes,p);
             string Label(int p){
@@ -52,6 +62,7 @@ public class ShipRig : MonoBehaviour
             for(int j=0;j<I(28);j++){
                 int p=start+j*108;
                 string group=Label(p), id=Label(p+4);
+                if(idPrefix=="corvette1" && id=="faleb21") id="falb21";
                 var v=root.InverseTransformPoint(t.TransformPoint(new Vector3(F(p+60),F(p+64),F(p+68))));
                 if(group.StartsWith("vants")) anchors[id]=v;
                 if(id.StartsWith("rope") || id.StartsWith("fal")) ends.Add(id,v);
@@ -74,15 +85,16 @@ public class ShipRig : MonoBehaviour
             ropes.Add(pair.Value);
             ropes.Add(ends[pair.Key.Substring(0,k)+"e"+pair.Key.Substring(k+1)]);
         }
-        if(surfaces.Count!=19 || ropes.Count!=154) throw new InvalidDataException($"Found {surfaces.Count} panels and {ropes.Count/2} lines");
+        if(surfaces.Count!=expectedPanels || ropes.Count!=2*expectedLines) throw new InvalidDataException($"Found {surfaces.Count} panels and {ropes.Count/2} lines");
         var rig=root.GetComponent<ShipRig>() ?? Undo.AddComponent<ShipRig>(root.gameObject);
-        Undo.RecordObject(rig,"Prepare ship rig");
+        if(files==null) Undo.RecordObject(rig,"Prepare ship rig");
         rig.shrouds=new Vector3[18];
         for(int j=0;j<18;j++) rig.shrouds[j]=anchors["vant"+(1+j/3)+"lru"[j%3]];
         rig.fabric=Shader.Find("Corsairs/Sailcloth");
         rig.panels=surfaces.ToArray();
         rig.lines=ropes.ToArray();
         rig.source=root.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+        if(files!=null) return;
         PrefabUtility.RecordPrefabInstancePropertyModifications(rig);
         EditorUtility.SetDirty(rig);
         Debug.Log("Rig ready. Press Play and view the Scene tab.",rig);
@@ -112,6 +124,7 @@ public class ShipRig : MonoBehaviour
     }
 
     bool opponent,runner;
+    internal void MarkOpponent(bool fast){ opponent=true; runner=fast; }
     internal ShipRig CopyForDuel(GameObject ship,bool fast){
         var other=ship.AddComponent<ShipRig>();
         other.panels=panels;

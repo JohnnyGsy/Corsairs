@@ -8,6 +8,7 @@ public sealed partial class SeaTrial
     public bool fastOpponent=true;
     [Range(13,24)] public float fastKnots=19;
     sealed class Enemy {
+        public int model;
         public ShipRig rig;
         public Vector3 pos;
         public float heading,hull=1,sails=1,recoil,knots;
@@ -33,7 +34,7 @@ public sealed partial class SeaTrial
         public bool active, hostile;
         public int owner,bank;
         public Vector3 goal;
-        public float delay,age,station;
+        public float delay,age,station,aimScale;
         public Vector3 position,velocity;
     }
 
@@ -44,6 +45,7 @@ public sealed partial class SeaTrial
         if(!shader){ Debug.LogError("Missing Resources/DuelMist.shader"); return; }
         var hull=transform.Find("manowar1");
         if(!hull){ Debug.LogError("Missing Manowar1/manowar1"); return; }
+        LoadFleet();
         savedHull=hullCondition;
         savedSails=sailCondition;
         foes=new Enemy[fastOpponent?2:1];
@@ -52,11 +54,20 @@ public sealed partial class SeaTrial
             var e=foes[i]=new Enemy();
             e.heading=course+(fast?155:0);
             e.pos=origin+level*(fast?new Vector3(-95,0,126):Vector3.right*112);
-            e.pos.y=SeaAt(e.pos)-waterline;
-            var ship=new GameObject(fast?"Opponent — Runner":"Opponent — Manowar");
-            ship.transform.SetPositionAndRotation(e.pos,Quaternion.Euler(0,e.heading,0));
-            Instantiate(hull,ship.transform,false).gameObject.SetActive(true);
-            e.rig=originalRig.CopyForDuel(ship,fast);
+            e.model=fast?1:2;
+            if(!fleet[e.model]) e.model=0;
+            e.pos.y=SeaAt(e.pos)-Draft(e.model);
+            var rotation=Quaternion.Euler(0,e.heading,0);
+            if(e.model!=0){
+                e.rig=Instantiate(fleet[e.model],e.pos,rotation);
+                e.rig.MarkOpponent(fast);
+                e.rig.name="Opponent "+ShipIds[e.model];
+            }else{
+                var ship=new GameObject(fast?"Opponent — Runner":"Opponent — Manowar");
+                ship.transform.SetPositionAndRotation(e.pos,rotation);
+                Instantiate(hull,ship.transform,false).gameObject.SetActive(true);
+                e.rig=originalRig.CopyForDuel(ship,fast);
+            }
             readyIn[4+i*2]=readyIn[5+i*2]=fast?12:7;
         }
         var fx=new GameObject("Duel particles");
@@ -141,26 +152,34 @@ public sealed partial class SeaTrial
         int slot=hostile?4+owner*2+bank:bank;
         if(readyIn[slot]>0) return;
         for(int j=0;j<10;j++) if(volley[slot*10+j].active) return;
-        int count=bank<2?(owner==1?6:10):(bank==2?4:2);
+        int model=hostile?foes[owner].model:chosen;
+        int count=bank<2?(model==1?6:model==2?8:owner==1?6:10):(bank==2 && model==0?4:2);
+        float aimScale=SizeFactor[chosen];
+        if(!hostile){
+            aimScale=1;
+            foreach(var e in foes) if((goal-e.pos).sqrMagnitude<.01f) aimScale=SizeFactor[e.model];
+        }
         readyIn[slot]=broadsideReload*(hostile?1.55f:bank<2?1:.65f);
         for(int i=0;i<count;i++)
             volley[slot*10+i]=new Round{active=true,hostile=hostile,owner=owner,bank=bank,
-                goal=goal,delay=.052f*i,station=(i-(count-1)*.5f)*(bank<2?4.4f:2f)};
+                goal=goal,aimScale=aimScale,delay=.052f*i,station=(i-(count-1)*.5f)*(bank<2?(model==1?4f:4.4f):2f)};
     }
 
     void Launch(ref Round ball){
         var ship=ball.hostile?foes[ball.owner].rig.transform:transform;
         var axis=Axes[ball.bank];
-        var muzzle=ball.bank<2?axis*7.6f+Vector3.forward*ball.station:
-            axis*(ball.bank==2?32:30)+Vector3.right*ball.station;
-        var p=ship.TransformPoint(muzzle+Vector3.up*8);
+        int model=ball.hostile?foes[ball.owner].model:chosen;
+        float size=SizeFactor[model];
+        var muzzle=ball.bank<2?axis*(model==1?4.6f:model==2?5.5f:7.6f)+Vector3.forward*ball.station:
+            axis*((ball.bank==2?32:30)*size)+Vector3.right*ball.station;
+        var p=ship.TransformPoint(muzzle+Vector3.up*(model==1?3.4f:model==2?5.3f:8f));
         var delta=Flat(ball.goal-p);
         float range=Mathf.Clamp(delta.magnitude,25,225);
         var aim=Vector3.RotateTowards(Flat(ship.TransformDirection(axis)).normalized,delta.normalized,1.36f,0);
         aim=Quaternion.Euler(0,Random.Range(-4f,4f),0)*aim;
         float time=range/75;
         float height=Random.value<.24f?24:6;
-        float dy=ball.goal.y+height-p.y+Random.Range(-5f,5f);
+        float dy=ball.goal.y+(height+Random.Range(-5f,5f))*ball.aimScale-p.y;
         ball.position=p;
         ball.velocity=aim*75+Vector3.up*(dy/time+5*time);
         if(ball.hostile) foes[ball.owner].recoil=axis.x;
@@ -197,6 +216,8 @@ public sealed partial class SeaTrial
             var victim=ball.hostile?transform:candidate.rig.transform;
             var a=victim.InverseTransformPoint(p);
             var b=victim.InverseTransformPoint(next);
+            float size=SizeFactor[ball.hostile?chosen:candidate.model];
+            a/=size; b/=size;
             wood=Crosses(new Bounds(new Vector3(0,5,0),new Vector3(14,12,56)),a,b);
             for(int m=-1;m<=1 && !wood;m++)
                 canvas|=Crosses(new Bounds(new Vector3(0,25,m*16),new Vector3(24,28,4)),a,b);
@@ -204,7 +225,8 @@ public sealed partial class SeaTrial
         }
         float sea=SeaAt(next);
         if(wood || canvas){
-            float damage=ball.hostile ? .018f:.032f;
+            int victimId=ball.hostile?chosen:hit.model;
+            float damage=(ball.hostile ? .018f:.032f)*Mathf.Sqrt(Strength[0]/(float)Strength[victimId]);
             if(ball.hostile){
                 if(wood) hullCondition=Mathf.Max(0,hullCondition-damage);
                 else sailCondition=Mathf.Max(0,sailCondition-damage*2);
@@ -246,7 +268,7 @@ public sealed partial class SeaTrial
         }
         var bow=turnFrame*Vector3.forward*20;
         float front=SeaAt(e.pos+bow),back=SeaAt(e.pos-bow);
-        e.pos.y=Mathf.Lerp(e.pos.y,(front+back)*.5f-waterline,dt*3);
+        e.pos.y=Mathf.Lerp(e.pos.y,(front+back)*.5f-Draft(e.model),dt*3);
         e.rig.transform.SetPositionAndRotation(e.pos,turnFrame*Quaternion.Euler((back-front)*1.43f,0,e.recoil*2));
         e.rig.direction=rig.direction;
         e.rig.wind=rig.wind;
@@ -306,7 +328,7 @@ public sealed partial class SeaTrial
         Caption(14,y,324,26,title+"     [B] "+T("Выход","Exit"),16,Ivory);
         for(int i=0;i<foes.Length;i++){
             var e=foes[i];
-            string name=i==0?T("Линейный","Manowar"):T("Быстрый","Runner");
+            string name=e.model!=0?(english?NamesEn:NamesRu)[e.model]:i==0?T("Линейный","Manowar"):T("Быстрый","Runner");
             string state=e.hull<=0?T("Выведен из боя","Disabled"):
                 Mathf.RoundToInt(Flat(e.pos-transform.position).magnitude)+T(" м"," m")+"   "+
                 e.knots.ToString("0.0")+T(" уз."," kn")+"   "+e.hull.ToString("0%")+" / "+e.sails.ToString("0%");

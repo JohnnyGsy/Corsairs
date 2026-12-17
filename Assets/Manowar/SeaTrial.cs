@@ -429,7 +429,7 @@ public sealed partial class SeaTrial : MonoBehaviour
         speed=Mathf.Lerp(speed,desired,1-Mathf.Exp(-response*dt));
         if(desired==0 && speed<.01f) speed=0;
         float authority=Mathf.Clamp01(speed/3);
-        float rate=Mathf.Lerp(lowSpeedAssist*windPower,5.8f,authority);
+        float rate=Mathf.Lerp(lowSpeedAssist*windPower,5.8f,authority)*Mathf.Sqrt(Turning[chosen]/25f);
         turn=Mathf.Lerp(turn,helm*rate,1-Mathf.Exp(-dt*.8f));
         course=Mathf.Repeat(course+turn*dt,360);
         level=Quaternion.Euler(0,course,0);
@@ -744,18 +744,19 @@ public sealed partial class SeaTrial : MonoBehaviour
             timber.SetVectorArray("_Waves",waves);
             timber.SetFloat("_Clock",clock);
         }
+        float scaleHull=SizeFactor[chosen];
         float port=0,starboard=0,fore=0,aft=0;
         for(int i=-1;i<=1;i++){
-            float l=Height(-6,6+24*i), r=Height(6,6+24*i);
+            float l=Height(-6*scaleHull,(6+24*i)*scaleHull), r=Height(6*scaleHull,(6+24*i)*scaleHull);
             port+=l; starboard+=r;
             if(i==1) fore=(l+r)*.5f;
             if(i==-1) aft=(l+r)*.5f;
         }
         float blend=1-Mathf.Exp(-3*Time.deltaTime);
-        float slope=(fore-aft)/48;
-        float y=(port+starboard)/6-6*slope-waterline;
+        float slope=(fore-aft)/(48*scaleHull);
+        float y=(port+starboard)/6-6*scaleHull*slope-Draft(chosen);
         transform.position=new Vector3(origin.x,Mathf.Lerp(transform.position.y,y,blend),origin.z);
-        var tilt=Quaternion.Euler(-Mathf.Atan(slope)*Mathf.Rad2Deg,0,Mathf.Atan((starboard-port)/36)*Mathf.Rad2Deg+heel);
+        var tilt=Quaternion.Euler(-Mathf.Atan(slope)*Mathf.Rad2Deg,0,Mathf.Atan((starboard-port)/(36*scaleHull))*Mathf.Rad2Deg+heel);
         lean=Quaternion.Slerp(lean,tilt,blend);
         transform.rotation=level*lean;
         BattleTick(Time.deltaTime);
@@ -786,7 +787,7 @@ public sealed partial class SeaTrial : MonoBehaviour
         radius=Mathf.Lerp(radius,targetRadius,smooth);
         View();
         AimGuns();
-        ocean.SetMatrix("_ShipLocal",transform.worldToLocalMatrix);
+        ocean.SetMatrix("_ShipLocal",Matrix4x4.Scale(Vector3.one/SizeFactor[chosen])*transform.worldToLocalMatrix);
         Reflect();
     }
 
@@ -797,9 +798,9 @@ public sealed partial class SeaTrial : MonoBehaviour
                 frame*Quaternion.Euler(lookY,lookX,0));
             return;
         }
-        var pivot=transform.position+level*new Vector3(0,29,7);
+        var pivot=transform.position+level*new Vector3(0,29,7)*SizeFactor[chosen];
         var rotation=Quaternion.Euler(pitch,yaw,0);
-        orbit.transform.SetPositionAndRotation(pivot-rotation*Vector3.forward*radius,rotation);
+        orbit.transform.SetPositionAndRotation(pivot-rotation*Vector3.forward*(radius*SizeFactor[chosen]),rotation);
     }
 
     void OnDestroy(){

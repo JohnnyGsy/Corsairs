@@ -111,8 +111,8 @@ public class ShipRig : MonoBehaviour
             if((lines[j]-old).sqrMagnitude<.0001f) lines[j]=corner;
     }
 
-    bool opponent;
-    internal ShipRig CopyForDuel(GameObject ship){
+    bool opponent,runner;
+    internal ShipRig CopyForDuel(GameObject ship,bool fast){
         var other=ship.AddComponent<ShipRig>();
         other.panels=panels;
         other.lines=lines;
@@ -123,6 +123,7 @@ public class ShipRig : MonoBehaviour
         other.gusts=gusts;
         other.direction=direction;
         other.opponent=true;
+        other.runner=fast;
         return other;
     }
 
@@ -147,7 +148,7 @@ public class ShipRig : MonoBehaviour
             return material;
         }
         var cloth=Cloth(new Color(.88f,.86f,.79f));
-        var banner=Cloth(opponent?new Color(.03f,.18f,.85f):new Color(.62f,.08f,.04f));
+        var banner=Cloth(runner?new Color(1f,.66f,.015f):opponent?new Color(.03f,.18f,.85f):new Color(.62f,.08f,.04f));
         var rope=Paint(new Color(.16f,.095f,.055f));
         var indices=new List<int>();
         for(int y=0;y<N;y++) for(int x=0;x<N;x++){

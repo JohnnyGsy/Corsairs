@@ -5,21 +5,34 @@ public sealed partial class SeaTrial
 {
     [Header("Training duel")]
     [Range(7,30)] public float broadsideReload=10;
-    ShipRig rival;
-    Vector3 enemyPos;
-    float enemyYaw, enemyHull, enemySails, kick, enemyKick;
+    public bool fastOpponent=true;
+    [Range(13,24)] public float fastKnots=19;
+    sealed class Enemy {
+        public ShipRig rig;
+        public Vector3 pos;
+        public float heading,hull=1,sails=1,recoil,knots;
+    }
+    Enemy[] foes;
+    float kick;
+    int selected,locked=-1;
+    Vector3 sight;
+    bool suppressShot;
+    static readonly Vector3[] Axes={Vector3.left,Vector3.right,Vector3.forward,Vector3.back};
+    static readonly string[] GunsRu={"Левый борт","Правый борт","Нос","Корма"};
+    static readonly string[] GunsEn={"Port","Starboard","Bow","Stern"};
     float savedHull,savedSails;
-    readonly float[] readyIn=new float[4];
-    readonly Round[] volley=new Round[40];
+    readonly float[] readyIn=new float[8];
+    readonly Round[] volley=new Round[80];
     ParticleSystem mist;
     Material mistMat;
     int result;
-    bool Fighting=>rival && result==0;
+    bool Fighting=>foes!=null && result==0;
     internal bool BattleAlarm=>Fighting && crewMode==CrewMode.Automatic;
 
     struct Round {
         public bool active, hostile;
-        public int side;
+        public int owner,bank;
+        public Vector3 goal;
         public float delay,age,station;
         public Vector3 position,velocity;
     }
@@ -33,15 +46,19 @@ public sealed partial class SeaTrial
         if(!hull){ Debug.LogError("Missing Manowar1/manowar1"); return; }
         savedHull=hullCondition;
         savedSails=sailCondition;
-        enemyHull=enemySails=1;
-        enemyYaw=course;
-        enemyPos=origin+level*Vector3.right*112;
-        enemyPos.y=SeaAt(enemyPos)-waterline;
-        var ship=new GameObject("Opponent — Manowar");
-        ship.transform.SetPositionAndRotation(enemyPos,level);
-        Instantiate(hull,ship.transform,false);
-        rival=rig.CopyForDuel(ship);
-        readyIn[2]=readyIn[3]=7;
+        foes=new Enemy[fastOpponent?2:1];
+        for(int i=0;i<foes.Length;i++){
+            bool fast=i==1;
+            var e=foes[i]=new Enemy();
+            e.heading=course+(fast?155:0);
+            e.pos=origin+level*(fast?new Vector3(-95,0,126):Vector3.right*112);
+            e.pos.y=SeaAt(e.pos)-waterline;
+            var ship=new GameObject(fast?"Opponent — Runner":"Opponent — Manowar");
+            ship.transform.SetPositionAndRotation(e.pos,Quaternion.Euler(0,e.heading,0));
+            Instantiate(hull,ship.transform,false);
+            e.rig=rig.CopyForDuel(ship,fast);
+            readyIn[4+i*2]=readyIn[5+i*2]=fast?12:7;
+        }
         var fx=new GameObject("Duel particles");
         mist=fx.AddComponent<ParticleSystem>();
         mist.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -65,17 +82,18 @@ public sealed partial class SeaTrial
     }
 
     void ClearBattle(){
-        if(rival){
-            Destroy(rival.gameObject);
+        if(foes!=null){
+            foreach(var e in foes) if(e.rig) Destroy(e.rig.gameObject);
             hullCondition=savedHull;
             sailCondition=savedSails;
         }
-        rival=null;
+        foes=null;
+        locked=-1;
         if(mist) Destroy(mist.gameObject);
         if(mistMat) Destroy(mistMat);
         System.Array.Clear(volley,0,volley.Length);
-        System.Array.Clear(readyIn,0,4);
-        kick=enemyKick=0;
+        System.Array.Clear(readyIn,0,readyIn.Length);
+        kick=0;
         result=0;
     }
 
@@ -85,35 +103,71 @@ public sealed partial class SeaTrial
         mist.Emit(e,1);
     }
 
-    void Fire(bool hostile,int side){
-        int bank=(hostile?2:0)+(side>0?1:0);
-        if(readyIn[bank]>0) return;
-        for(int i=0;i<10;i++) if(volley[bank*10+i].active) return;
-        readyIn[bank]=broadsideReload*(hostile?1.45f:1);
-        for(int i=0;i<10;i++)
-            volley[bank*10+i]=new Round{active=true,hostile=hostile,side=side,
-                delay=.052f*i,station=-19+4.4f*i};
+    int Acquire(Vector3 direction,float cone){
+        int best=-1;
+        float score=cone;
+        for(int i=0;i<foes.Length;i++){
+            var d=Flat(foes[i].pos-transform.position);
+            if(foes[i].hull<=0 || d.magnitude>205) continue;
+            float angle=Vector3.Angle(direction,d);
+            if(angle<score){ score=angle; best=i; }
+        }
+        return best;
+    }
+
+    // Called after View so the shot and the sight use the same camera frame.
+    void AimGuns(){
+        if(!Fighting || options || !Application.isFocused || (deck && (!steering || released))) return;
+        var look=Flat(orbit.transform.forward).normalized;
+        var local=Quaternion.Inverse(level)*look;
+        selected=Mathf.Abs(local.x)>Mathf.Abs(local.z)?(local.x>0?1:0):(local.z>=0?2:3);
+        locked=Acquire(look,12);
+        sight=locked>=0?foes[locked].pos:transform.position+look*125;
+        var mouse=Mouse.current;
+        var keys=Keyboard.current;
+        if(mouse!=null && mouse.leftButton.wasPressedThisFrame && !suppressShot)
+            Fire(-1,selected,sight);
+        else if(keys!=null){
+            int bank=keys.qKey.wasPressedThisFrame?0:keys.fKey.wasPressedThisFrame?1:-1;
+            if(bank<0) return;
+            var dir=level*Axes[bank];
+            int target=Acquire(dir,28);
+            Fire(-1,bank,target<0?transform.position+dir*125:foes[target].pos);
+        }
+    }
+
+    void Fire(int owner,int bank,Vector3 goal){
+        bool hostile=owner>=0;
+        int slot=hostile?4+owner*2+bank:bank;
+        if(readyIn[slot]>0) return;
+        for(int j=0;j<10;j++) if(volley[slot*10+j].active) return;
+        int count=bank<2?(owner==1?6:10):(bank==2?4:2);
+        readyIn[slot]=broadsideReload*(hostile?1.55f:bank<2?1:.65f);
+        for(int i=0;i<count;i++)
+            volley[slot*10+i]=new Round{active=true,hostile=hostile,owner=owner,bank=bank,
+                goal=goal,delay=.052f*i,station=(i-(count-1)*.5f)*(bank<2?4.4f:2f)};
     }
 
     void Launch(ref Round ball){
-        var ship=ball.hostile?rival.transform:transform;
-        var target=ball.hostile?transform:rival.transform;
-        var outwards=Flat(ship.right).normalized*ball.side;
-        var p=ship.TransformPoint(new Vector3(ball.side*7.6f,8,ball.station));
-        var delta=Flat(target.position-p);
-        float range=Mathf.Clamp(delta.magnitude,35,205);
-        var aim=Vector3.RotateTowards(outwards,delta.normalized,.49f,0);
-        aim=Quaternion.Euler(0,Random.Range(-5f,5f),0)*aim;
+        var ship=ball.hostile?foes[ball.owner].rig.transform:transform;
+        var axis=Axes[ball.bank];
+        var muzzle=ball.bank<2?axis*7.6f+Vector3.forward*ball.station:
+            axis*(ball.bank==2?32:30)+Vector3.right*ball.station;
+        var p=ship.TransformPoint(muzzle+Vector3.up*8);
+        var delta=Flat(ball.goal-p);
+        float range=Mathf.Clamp(delta.magnitude,25,225);
+        var aim=Vector3.RotateTowards(Flat(ship.TransformDirection(axis)).normalized,delta.normalized,1.36f,0);
+        aim=Quaternion.Euler(0,Random.Range(-4f,4f),0)*aim;
         float time=range/75;
         float height=Random.value<.24f?24:6;
-        float dy=target.position.y+height-p.y+Random.Range(-5f,5f);
+        float dy=ball.goal.y+height-p.y+Random.Range(-5f,5f);
         ball.position=p;
         ball.velocity=aim*75+Vector3.up*(dy/time+5*time);
-        if(ball.hostile) enemyKick=ball.side;
-        else kick=ball.side;
-        Puff(p,outwards*4,5,.15f,new Color(4,1.5f,.2f));
+        if(ball.hostile) foes[ball.owner].recoil=axis.x;
+        else kick=axis.x;
+        Puff(p,aim*4,5,.15f,new Color(4,1.5f,.2f));
         for(int j=0;j<14;j++)
-            Puff(p,outwards*Random.Range(1f,5f)+Random.insideUnitSphere*1.6f+Vector3.up,
+            Puff(p,aim*Random.Range(1f,5f)+Random.insideUnitSphere*1.6f+Vector3.up,
                 Random.Range(2f,5f),Random.Range(1f,3f),new Color(.7f,.68f,.62f,.6f));
     }
 
@@ -125,6 +179,7 @@ public sealed partial class SeaTrial
     void Flight(ref Round ball,float dt){
         if(!ball.active) return;
         if(ball.delay>=0){
+            if(ball.hostile && foes[ball.owner].hull<=0){ ball.active=false; return; }
             ball.delay-=dt;
             if(ball.delay>=0) return;
             Launch(ref ball);
@@ -134,13 +189,19 @@ public sealed partial class SeaTrial
         var p=ball.position;
         var next=p+ball.velocity*dt-Vector3.up*(5*dt*dt);
         ball.velocity.y-=10*dt;
-        var victim=ball.hostile?transform:rival.transform;
-        var a=victim.InverseTransformPoint(p);
-        var b=victim.InverseTransformPoint(next);
-        bool wood=Crosses(new Bounds(new Vector3(0,5,0),new Vector3(14,12,56)),a,b);
-        bool canvas=false;
-        for(int m=-1;m<=1 && !wood;m++)
-            canvas|=Crosses(new Bounds(new Vector3(0,25,m*16),new Vector3(24,28,4)),a,b);
+        Enemy hit=null;
+        bool wood=false, canvas=false;
+        for(int j=0;j<(ball.hostile?1:foes.Length);j++){
+            var candidate=ball.hostile?null:foes[j];
+            if(candidate!=null && candidate.hull<=0) continue;
+            var victim=ball.hostile?transform:candidate.rig.transform;
+            var a=victim.InverseTransformPoint(p);
+            var b=victim.InverseTransformPoint(next);
+            wood=Crosses(new Bounds(new Vector3(0,5,0),new Vector3(14,12,56)),a,b);
+            for(int m=-1;m<=1 && !wood;m++)
+                canvas|=Crosses(new Bounds(new Vector3(0,25,m*16),new Vector3(24,28,4)),a,b);
+            if(wood || canvas){ hit=candidate; break; }
+        }
         float sea=SeaAt(next);
         if(wood || canvas){
             float damage=ball.hostile ? .018f:.032f;
@@ -148,8 +209,8 @@ public sealed partial class SeaTrial
                 if(wood) hullCondition=Mathf.Max(0,hullCondition-damage);
                 else sailCondition=Mathf.Max(0,sailCondition-damage*2);
             }else{
-                if(wood) enemyHull=Mathf.Max(0,enemyHull-damage);
-                else enemySails=Mathf.Max(0,enemySails-damage*2);
+                if(wood) hit.hull=Mathf.Max(0,hit.hull-damage);
+                else hit.sails=Mathf.Max(0,hit.sails-damage*2);
             }
             for(int i=0;i<12;i++) Puff(next,Random.insideUnitSphere*4,.85f,.6f,wood?new Color(.6f,.33f,.13f):Color.white);
         }else if(next.y<=sea){
@@ -165,76 +226,113 @@ public sealed partial class SeaTrial
         ball.active=false;
     }
 
+    void Navigate(int i,float dt){
+        var e=foes[i];
+        if(e.hull<=0) return;
+        bool fast=i==1;
+        var d=Flat(transform.position-e.pos);
+        var dir=d.normalized;
+        float range=d.magnitude;
+        float bearing=Mathf.Atan2(dir.x,dir.z)*Mathf.Rad2Deg;
+        float desired=bearing+(fast?-1:1)*Mathf.Clamp(90+((fast?90:120)-range)*.9f,0,155);
+        e.heading=Mathf.MoveTowardsAngle(e.heading,desired,dt*(fast?16:8));
+        var turnFrame=Quaternion.Euler(0,e.heading,0);
+        e.knots=(fast?fastKnots:8)*e.sails;
+        e.pos+=turnFrame*Vector3.forward*(e.knots*.514444f*dt);
+        if(range<76) e.pos-=dir*(76-range);
+        if(foes.Length==2 && foes[1-i].hull>0){
+            var gap=Flat(e.pos-foes[1-i].pos);
+            if(gap.magnitude<76) e.pos+=gap.normalized*(76-gap.magnitude);
+        }
+        var bow=turnFrame*Vector3.forward*20;
+        float front=SeaAt(e.pos+bow),back=SeaAt(e.pos-bow);
+        e.pos.y=Mathf.Lerp(e.pos.y,(front+back)*.5f-waterline,dt*3);
+        e.rig.transform.SetPositionAndRotation(e.pos,turnFrame*Quaternion.Euler((back-front)*1.43f,0,e.recoil*2));
+        e.rig.direction=rig.direction;
+        e.rig.wind=rig.wind;
+        e.rig.sailArea=e.sails;
+        float side=Vector3.Dot(dir,turnFrame*Vector3.right);
+        if(range<195 && Mathf.Abs(side)>.91f) Fire(i,side>0?1:0,transform.position);
+        e.recoil=Mathf.MoveTowards(e.recoil,0,dt*2);
+    }
+
     void BattleTick(float dt){
         var keys=Keyboard.current;
-        bool control=keys!=null && Application.isFocused && !options && (!deck || (steering && !released));
-        if(control && keys.bKey.wasPressedThisFrame){
-            if(rival) ClearBattle(); else BeginBattle();
+        if(keys!=null && Application.isFocused && !options && (!deck || (steering && !released)) && keys.bKey.wasPressedThisFrame){
+            if(foes!=null) ClearBattle(); else BeginBattle();
             return;
         }
         if(!Fighting || dt<=0) return;
-        for(int i=0;i<4;i++) readyIn[i]=Mathf.Max(0,readyIn[i]-dt);
-        if(control){
-            if(keys.qKey.wasPressedThisFrame) Fire(false,-1);
-            if(keys.fKey.wasPressedThisFrame) Fire(false,1);
-        }
-        var toPlayer=Flat(transform.position-enemyPos);
-        float range=toPlayer.magnitude;
-        var dir=toPlayer.normalized;
-        float bearing=Mathf.Atan2(dir.x,dir.z)*Mathf.Rad2Deg;
-        float desired=bearing+Mathf.Clamp(90+(112-range)*.8f,0,150);
-        enemyYaw=Mathf.MoveTowardsAngle(enemyYaw,desired,dt*9);
-        var yaw=Quaternion.Euler(0,enemyYaw,0);
-        enemyPos+=yaw*Vector3.forward*((3.6f+speed*.28f)*enemySails*dt);
-        if(range<78) enemyPos-=dir*(78-range);
-        var bow=yaw*Vector3.forward*20;
-        float front=SeaAt(enemyPos+bow),back=SeaAt(enemyPos-bow);
-        enemyPos.y=Mathf.Lerp(enemyPos.y,(front+back)*.5f-waterline,dt*3);
-        rival.transform.SetPositionAndRotation(enemyPos,yaw*Quaternion.Euler((back-front)*1.43f,0,enemyKick*2));
-        rival.direction=rig.direction;
-        rival.wind=rig.wind;
-        rival.sailArea=enemySails;
-        float side=Vector3.Dot(dir,yaw*Vector3.right);
-        if(range<195 && Mathf.Abs(side)>.91f) Fire(true,side>0?1:-1);
+        for(int i=0;i<readyIn.Length;i++) readyIn[i]=Mathf.Max(0,readyIn[i]-dt);
+        for(int i=0;i<foes.Length;i++) Navigate(i,dt);
         int steps=Mathf.CeilToInt(dt/.025f);
         for(int j=0;j<steps;j++)
             for(int i=0;i<volley.Length;i++) Flight(ref volley[i],dt/steps);
         transform.rotation*=Quaternion.Euler(0,0,kick*2);
         kick=Mathf.MoveTowards(kick,0,dt*2);
-        enemyKick=Mathf.MoveTowards(enemyKick,0,dt*2);
-        if(hullCondition<=0 || enemyHull<=0){
+        bool alive=false;
+        foreach(var e in foes){
+            if(e.hull>0) alive=true;
+            else e.rig.gameObject.SetActive(false);
+        }
+        if(hullCondition<=0 || !alive){
             result=hullCondition<=0?-1:1;
             System.Array.Clear(volley,0,volley.Length);
         }
     }
 
+    Color Marker(int i)=>i==0?new Color(.34f,.7f,1):new Color(1,.75f,.15f);
     void Contact(Vector2 center){
-        if(!rival) return;
-        var d=rival.transform.position-transform.position;
-        var p=center+Vector2.ClampMagnitude(new Vector2(d.x,-d.z)*.32f,46);
-        Fill(p.x-6,p.y-6,12,12,Color.black,6);
-        Fill(p.x-4,p.y-4,8,8,new Color(1,.22f,.11f),4);
+        if(foes==null) return;
+        for(int i=0;i<foes.Length;i++){
+            if(foes[i].hull<=0) continue;
+            var d=foes[i].pos-transform.position;
+            var p=center+Vector2.ClampMagnitude(new Vector2(d.x,-d.z)*.32f,46);
+            Fill(p.x-6,p.y-6,12,12,Color.black,6);
+            Fill(p.x-4,p.y-4,8,8,Marker(i),4);
+        }
     }
 
-    void BattleHud(float bottom){
-        float y=bottom-92;
-        Rim(14,y,300,rival?78:29,9);
+    void BattleHud(float width,float bottom){
         string T(string ru,string en)=>english?en:ru;
-        if(!rival){
-            Caption(14,y,300,29,T("[B]  Учебный бой","[B]  Training duel"),16,Brass);
+        float y=bottom-105;
+        if(foes==null){
+            Rim(14,bottom-44,210,29,9);
+            Caption(14,bottom-44,210,29,T("[B] Учебный бой","[B] Training battle"),16,Brass);
             return;
         }
-        float distance=Flat(rival.transform.position-transform.position).magnitude;
-        string title=T("Противник","Enemy")+"  "+distance.ToString("0")+T(" м"," m");
-        if(result!=0) title=result>0?T("Победа","Victory"):T("Поражение","Defeat");
-        Caption(14,y,300,24,title+"    [B] "+T("Выход","Exit"),15,Ivory);
-        Caption(14,y+23,300,23,T("Корпус ","Hull ")+enemyHull.ToString("0%")+"    "+
-            T("Паруса ","Sails ")+enemySails.ToString("0%"),15,Ivory);
-        for(int i=0;i<2;i++){
-            string label=i==0?T("[Q] Лев.","[Q] Port"):T("[F] Прав.","[F] Stbd");
-            string state=readyIn[i]>0?Mathf.CeilToInt(readyIn[i])+T(" с"," s"):T("Готов","Ready");
-            Caption(14+i*150,y+46,150,26,label+" "+(result==0?state:"—"),15,Brass);
-            Fill(26+i*150,y+71,126*Mathf.Clamp01(1-readyIn[i]/broadsideReload),3,Brass);
+        Rim(14,y,324,90,9);
+        string title=result==0?T("Корпус / Паруса","Hull / Sails"):result>0?T("Победа","Victory"):T("Поражение","Defeat");
+        Caption(14,y,324,26,title+"     [B] "+T("Выход","Exit"),16,Ivory);
+        for(int i=0;i<foes.Length;i++){
+            var e=foes[i];
+            string name=i==0?T("Линейный","Manowar"):T("Быстрый","Runner");
+            string state=e.hull<=0?T("Выведен из боя","Disabled"):
+                Mathf.RoundToInt(Flat(e.pos-transform.position).magnitude)+T(" м"," m")+"   "+
+                e.knots.ToString("0.0")+T(" уз."," kn")+"   "+e.hull.ToString("0%")+" / "+e.sails.ToString("0%");
+            Caption(14,y+27+26*i,324,24,name+"   "+state,15,Marker(i));
         }
+        if(!Fighting || options || (deck && released)) return;
+        var screen=orbit.WorldToViewportPoint(sight+Vector3.up*6);
+        bool visible=screen.z>0 && screen.x>.04f && screen.x<.96f && screen.y>.1f && screen.y<.92f;
+        var tint=readyIn[selected]>0?new Color(1,.46f,.19f):locked>=0?new Color(.4f,1,.6f):Ivory;
+        if(visible){
+            var point=new Vector2(screen.x*width,(1-screen.y)*bottom);
+            for(int j=0;j<4;j++){
+                var v=Bearing(j*90);
+                Stroke(point+v*6,point+v*17,4,Color.black);
+                Stroke(point+v*6,point+v*17,2,tint);
+            }
+        }
+        else {
+            Caption(width*.5f-108,bottom-143,216,22,T("Прицел вне кадра","Aim outside view"),15,Brass);
+        }
+        float mid=width*.5f;
+        Rim(mid-147,bottom-117,294,32,9);
+        string status=readyIn[selected]>0?readyIn[selected].ToString("0.0")+T(" с"," s"):
+            locked>=0?(locked==0?T("Синий","Blue"):T("Жёлтый","Yellow")):T("Без цели","Free aim");
+        Caption(mid-147,bottom-117,294,32,T("[ЛКМ] ","[LMB] ")+(english?GunsEn:GunsRu)[selected]+"  ·  "+status,16,tint);
+        for(int i=0;i<4;i++)
+            Fill(mid-136+i*69,bottom-89,65*Mathf.Clamp01(1-readyIn[i]/(broadsideReload*(i<2?1:.65f))),3,i==selected?tint:Brass);
     }
 }

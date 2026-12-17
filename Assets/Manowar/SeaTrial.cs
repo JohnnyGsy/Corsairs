@@ -671,7 +671,7 @@ public sealed partial class SeaTrial : MonoBehaviour
             Compass(w*.5f/blocks[1],Mathf.Min(630,freeWidth/blocks[1]));
             Scale(2);
             Chart(w/blocks[2]);
-            BattleHud(h/blocks[2]);
+            BattleHud(w/blocks[2],h/blocks[2]);
             Scale(3);
             if(!deck) Commands(w*.5f/blocks[3],h/blocks[3],pointer/(zoom*blocks[3]));
             Scale(4);
@@ -721,6 +721,7 @@ public sealed partial class SeaTrial : MonoBehaviour
     }
 
     void Update(){
+        suppressShot=options || (deck && released);
         clock=Time.time;
         Sail(Time.deltaTime);
         if((origin-lastMark).sqrMagnitude>=25){
@@ -779,6 +780,7 @@ public sealed partial class SeaTrial : MonoBehaviour
         pitch=Mathf.Lerp(pitch,targetPitch,smooth);
         radius=Mathf.Lerp(radius,targetRadius,smooth);
         View();
+        AimGuns();
         ocean.SetMatrix("_ShipLocal",transform.worldToLocalMatrix);
         Reflect();
     }

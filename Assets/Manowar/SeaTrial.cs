@@ -102,6 +102,7 @@ public sealed partial class SeaTrial : MonoBehaviour
         if(!deckCrew) deckCrew=gameObject.AddComponent<DeckCrew>();
         outerFov=orbit.fieldOfView; outerNear=orbit.nearClipPlane;
         rig=GetComponent<ShipRig>();
+        originalRig=rig;
         origin=transform.position;
         LoadHud();
         lastMark=origin;
@@ -409,7 +410,7 @@ public sealed partial class SeaTrial : MonoBehaviour
                 options=!options;
                 if(!options) PlayerPrefs.Save();
             }
-            DeckInput(keys,dt);
+            if(OriginalDeck) DeckInput(keys,dt);
             if(!options && (!deck || (steering && !released))){
                 float sheet=(keys.wKey.isPressed?1:0)-(keys.sKey.isPressed?1:0);
                 rig.sailArea=Mathf.Clamp01(rig.sailArea+sheet*.35f*dt);
@@ -649,6 +650,7 @@ public sealed partial class SeaTrial : MonoBehaviour
     }
 
     void OnGUI(){
+        if(choosing){ FleetWindow(); return; }
         if(!rig || (!showInstruments && !options)) return;
         var saved=GUI.matrix;
         float zoom=Mathf.Min(Screen.width/1500f,Screen.height/850f)*hudScale;
@@ -721,6 +723,8 @@ public sealed partial class SeaTrial : MonoBehaviour
     }
 
     void Update(){
+        FleetKey();
+        if(choosing) return;
         suppressShot=options || (deck && released);
         clock=Time.time;
         Sail(Time.deltaTime);
@@ -758,6 +762,7 @@ public sealed partial class SeaTrial : MonoBehaviour
     }
 
     void LateUpdate(){
+        if(choosing) return;
         var mouse=Mouse.current;
         zooming=deck && !released && !options && Application.isFocused && mouse!=null && mouse.rightButton.isPressed;
         if(deck){

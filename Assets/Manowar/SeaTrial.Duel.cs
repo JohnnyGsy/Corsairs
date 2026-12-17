@@ -55,8 +55,8 @@ public sealed partial class SeaTrial
             e.pos.y=SeaAt(e.pos)-waterline;
             var ship=new GameObject(fast?"Opponent — Runner":"Opponent — Manowar");
             ship.transform.SetPositionAndRotation(e.pos,Quaternion.Euler(0,e.heading,0));
-            Instantiate(hull,ship.transform,false);
-            e.rig=rig.CopyForDuel(ship,fast);
+            Instantiate(hull,ship.transform,false).gameObject.SetActive(true);
+            e.rig=originalRig.CopyForDuel(ship,fast);
             readyIn[4+i*2]=readyIn[5+i*2]=fast?12:7;
         }
         var fx=new GameObject("Duel particles");

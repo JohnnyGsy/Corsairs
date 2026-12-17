@@ -281,7 +281,7 @@ public sealed class DeckCrew : MonoBehaviour
     }
 
     void Update(){
-        int count=Mathf.Clamp(trial.visibleSailors,0,32);
+        int count=trial.OriginalDeck?Mathf.Clamp(trial.visibleSailors,0,32):0;
         while(active>count) sailors[--active].body.gameObject.SetActive(false);
         while(active<count){
             if(sailors[active]==null) sailors[active]=Spawn(active);

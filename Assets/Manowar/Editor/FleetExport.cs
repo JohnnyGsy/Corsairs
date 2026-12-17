@@ -56,7 +56,7 @@ internal static class FleetExport
             using(var file=File.Create(output))
             using(var zip=new ZipArchive(file,ZipArchiveMode.Create)){
                 foreach(var path in paths){
-                    var entry=zip.CreateEntry("RESOURCE/"+path,CompressionLevel.Optimal);
+                    var entry=zip.CreateEntry("RESOURCE/"+path,System.IO.Compression.CompressionLevel.Optimal);
                     using var input=File.OpenRead(Path.Combine(root,path));
                     using var dest=entry.Open();
                     input.CopyTo(dest);

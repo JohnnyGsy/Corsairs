@@ -291,9 +291,9 @@ public sealed class DeckCrew : MonoBehaviour
         }
         float dt=Mathf.Min(.06f,Time.deltaTime);
         if(dt<=0) return;
-        bool alarm=trial.crewMode==SeaTrial.CrewMode.Alarm;
+        bool alarm=trial.BattleAlarm || trial.crewMode==SeaTrial.CrewMode.Alarm;
         bool storm=trial.crewMode==SeaTrial.CrewMode.Storm ||
-            (trial.crewMode==SeaTrial.CrewMode.Automatic && trial.seaState>=1.6f);
+            (!alarm && trial.crewMode==SeaTrial.CrewMode.Automatic && trial.seaState>=1.6f);
         var mode=alarm?SeaTrial.CrewMode.Alarm:storm?SeaTrial.CrewMode.Storm:SeaTrial.CrewMode.Sailing;
         bool changed=lastMode!=mode;
         lastMode=mode;

@@ -8,7 +8,7 @@ using UnityEditor.SceneManagement;
 #endif
 
 [RequireComponent(typeof(ShipRig))]
-public sealed class SeaTrial : MonoBehaviour
+public sealed partial class SeaTrial : MonoBehaviour
 {
     [Range(0,2)] public float seaState=1.3f;
     [Range(-3,4)] public float waterline=2;
@@ -266,7 +266,9 @@ public sealed class SeaTrial : MonoBehaviour
 
     // Invert horizontal Gerstner displacement before sampling elevation.
     float Height(float x,float z){
-        var samplePosition=origin+level*new Vector3(x,0,z);
+        return SeaAt(origin+level*new Vector3(x,0,z));
+    }
+    float SeaAt(Vector3 samplePosition){
         var target=new Vector2(samplePosition.x,samplePosition.z);
         var q=target;
         float height=0;
@@ -420,7 +422,7 @@ public sealed class SeaTrial : MonoBehaviour
         float drive=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.72f,.62f,Mathf.Cos(angle)));
         float gust=1+rig.gusts*Mathf.Sin(.85f*clock)*Mathf.Cos(.31f*clock);
         float windPower=Mathf.Clamp01(rig.wind*gust*.77f)*rig.sailArea;
-        float desired=maxKnots*.514444f*windPower*drive*(1-turnDrag*helm*helm);
+        float desired=sailCondition*hullCondition*maxKnots*.514444f*windPower*drive*(1-turnDrag*helm*helm);
         // Ease towards the equilibrium speed; coasting is slower than braking into wind.
         float response=desired>speed ? .14f : .085f+.13f*(1-drive)*windPower;
         speed=Mathf.Lerp(speed,desired,1-Mathf.Exp(-response*dt));
@@ -589,6 +591,7 @@ public sealed class SeaTrial : MonoBehaviour
         Stroke(center+windDir*18,tip,2,Brass);
         for(int side=-1;side<=1;side+=2)
             Stroke(tip,tip+Bearing(rig.direction+side*145)*8,2,Brass);
+        Contact(center);
         Rim(center.x-56,143,112,24,10);
         Caption(center.x-56,143,112,23,(english?"Wind ":"Ветер ")+Degrees(rig.direction).ToString("000")+"°",14,Ivory);
     }
@@ -668,6 +671,7 @@ public sealed class SeaTrial : MonoBehaviour
             Compass(w*.5f/blocks[1],Mathf.Min(630,freeWidth/blocks[1]));
             Scale(2);
             Chart(w/blocks[2]);
+            BattleHud(h/blocks[2]);
             Scale(3);
             if(!deck) Commands(w*.5f/blocks[3],h/blocks[3],pointer/(zoom*blocks[3]));
             Scale(4);
@@ -749,6 +753,7 @@ public sealed class SeaTrial : MonoBehaviour
         var tilt=Quaternion.Euler(-Mathf.Atan(slope)*Mathf.Rad2Deg,0,Mathf.Atan((starboard-port)/36)*Mathf.Rad2Deg+heel);
         lean=Quaternion.Slerp(lean,tilt,blend);
         transform.rotation=level*lean;
+        BattleTick(Time.deltaTime);
     }
 
     void LateUpdate(){
@@ -791,6 +796,7 @@ public sealed class SeaTrial : MonoBehaviour
     }
 
     void OnDestroy(){
+        ClearBattle();
         if(mirror) Destroy(mirror.gameObject);
         if(image) Destroy(image);
         if(timber) Destroy(timber);

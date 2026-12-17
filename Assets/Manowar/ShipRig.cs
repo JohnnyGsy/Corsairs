@@ -111,6 +111,21 @@ public class ShipRig : MonoBehaviour
             if((lines[j]-old).sqrMagnitude<.0001f) lines[j]=corner;
     }
 
+    bool opponent;
+    internal ShipRig CopyForDuel(GameObject ship){
+        var other=ship.AddComponent<ShipRig>();
+        other.panels=panels;
+        other.lines=lines;
+        other.shrouds=shrouds;
+        other.source=source;
+        other.fabric=fabric;
+        other.wind=wind;
+        other.gusts=gusts;
+        other.direction=direction;
+        other.opponent=true;
+        return other;
+    }
+
     void Start(){
         if(!source || panels==null){Debug.LogError("Run Tools/Manowar/Prepare rig first",this);enabled=false;return;}
         panels=(Panel[])panels.Clone();
@@ -132,7 +147,7 @@ public class ShipRig : MonoBehaviour
             return material;
         }
         var cloth=Cloth(new Color(.88f,.86f,.79f));
-        var banner=Cloth(new Color(.62f,.08f,.04f));
+        var banner=Cloth(opponent?new Color(.03f,.18f,.85f):new Color(.62f,.08f,.04f));
         var rope=Paint(new Color(.16f,.095f,.055f));
         var indices=new List<int>();
         for(int y=0;y<N;y++) for(int x=0;x<N;x++){
